@@ -27,6 +27,8 @@ TAP_TRAVEL = 0.03
 CONFIRM_S = 5.0
 PC_ADDRESS = '10.42.0.1'
 RECOVER = '/usr/sbin/surface-net-recover'
+PC_ANSWERS = {'REACHABLE': 'answers', 'FAILED': 'does not answer', 'INCOMPLETE': 'does not answer',
+              'STALE': 'checking...', 'DELAY': 'checking...', 'PROBE': 'checking...'}
 ACTIONS = (('restart-eth0', 'Restart network'), ('reset-usb', 'Reset USB adapter'),
            ('reboot', 'Restart Surface'))
 
@@ -264,9 +266,10 @@ class TouchInput:
             for path in sorted(Path('/dev/input').glob('event*')):
                 fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
                 try:
+                    axes = ioctl_bytes(fd, 0x23, 8)
                     if (bit_set(ioctl_bytes(fd, 0x09, 4), 1) and bit_set(ioctl_bytes(fd, 0x20, 8), 3)
                             and bit_set(ioctl_bytes(fd, 0x21, 96), BTN_TOUCH)
-                            and bit_set(ioctl_bytes(fd, 0x23, 8), 0) and bit_set(ioctl_bytes(fd, 0x23, 8), 1)):
+                            and bit_set(axes, 0) and bit_set(axes, 1)):
                         matches.append(fd)
                         fd = -1
                 finally:
@@ -450,16 +453,7 @@ def network_report(now, last_picture=None, sys_root=Path('/sys'), neighbour=pc_n
         lines.append(f"Ethernet: link {'up' if carrier else 'down'}, received {rx}, sent {tx} packets")
     except (OSError, ValueError):
         lines.append('Ethernet: no eth0 interface' if not net.exists() else 'Ethernet: link down')
-    state = neighbour()
-    if state == 'REACHABLE':
-        answer = 'answers'
-    elif state in ('FAILED', 'INCOMPLETE'):
-        answer = 'does not answer'
-    elif state in ('STALE', 'DELAY', 'PROBE'):
-        answer = 'checking...'
-    else:
-        answer = 'unknown'
-    lines.append(f'PC {PC_ADDRESS}: {answer}')
+    lines.append(f'PC {PC_ADDRESS}: {PC_ANSWERS.get(neighbour(), "unknown")}')
     wifi = address('mlan0')
     lines.append(f'Wi-Fi: {wifi}' if wifi else 'Wi-Fi: no address')
     if last_picture is None:
@@ -1168,6 +1162,7 @@ def main():
             leases.poll(controller.acquire_receiver)
             if had_lease and not leases.granted and isinstance(controller.state.phase, Normal):
                 display.idle()
+                idle_at = 0
             had_lease = bool(leases.granted)
             if had_lease:
                 last_picture = now
@@ -1175,8 +1170,11 @@ def main():
             controller.poll(time.monotonic())
             if isinstance(controller.state.phase, Normal) and time.monotonic() >= idle_at:
                 now = time.monotonic()
-                renderer.details = (*network_report(now, last_picture), *([panel.status] if panel.status else []))
-                renderer.labels = tuple(panel.labels(now))
+                if not leases.granted:
+                    # The idle screen is hidden while a receiver presents; skip the diagnostics work.
+                    renderer.details = (*network_report(now, last_picture),
+                                        *([panel.status] if panel.status else []))
+                    renderer.labels = tuple(panel.labels(now))
                 renderer.draw_idle(controller.error_message)
                 idle_at = now + 1
             deadline = next_deadline(controller.state)
