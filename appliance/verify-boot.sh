@@ -1,11 +1,16 @@
 #!/bin/bash
-# Usage: verify-boot.sh RELEASE_ID
+# Usage: verify-boot.sh RELEASE_ID [TARGET]
 # Read-only checks of a booted appliance over the pinned SSH identity. Exits nonzero on any failure.
+# TARGET defaults to the USB-Ethernet address user@10.42.0.2; for Wi-Fi pass user@<lease>.
+# The pinned host key is always matched through HostKeyAlias=10.42.0.2, so a Wi-Fi address cannot
+# introduce an unpinned key. Never add ssh-keyscan or disable host checking.
 set -uo pipefail
-ID=$1
+ID=${1:?usage: verify-boot.sh RELEASE_ID [TARGET]}
+TARGET=${2:-user@10.42.0.2}
 REPO=$(dirname "$(dirname "$(realpath "$0")")")
-SSH=(ssh -T -i "$HOME/.ssh/surface_omp" -o UserKnownHostsFile="$REPO/surface-known-hosts"
-     -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=5 user@10.42.0.2)
+SSH=(ssh -T -i "$HOME/.ssh/surface_omp" -o HostKeyAlias=10.42.0.2
+     -o UserKnownHostsFile="$REPO/surface-known-hosts"
+     -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=5 "$TARGET")
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1: $2"; else echo "FAIL $1: got '$2', want '$3'"; fail=1; fi; }
 
