@@ -635,7 +635,7 @@ class Renderer:
     def __init__(self):
         self.x = C.CDLL('libX11.so.6')
         self.display = None
-        self.window = 0
+        self.window = self.pixmap = 0
         self.gc = self.font = None
         p, u = C.c_void_p, C.c_ulong
         for name, args, result in (
@@ -653,6 +653,10 @@ class Renderer:
             ('XClearWindow', [p, u], C.c_int),
             ('XDrawString', [p, u, p, C.c_int, C.c_int, C.c_char_p, C.c_int], C.c_int),
             ('XDrawRectangle', [p, u, p, C.c_int, C.c_int, C.c_uint, C.c_uint], C.c_int),
+            ('XFillRectangle', [p, u, p, C.c_int, C.c_int, C.c_uint, C.c_uint], C.c_int),
+            ('XDefaultDepth', [p, C.c_int], C.c_int),
+            ('XCreatePixmap', [p, u, C.c_uint, C.c_uint, C.c_uint], u), ('XFreePixmap', [p, u], C.c_int),
+            ('XCopyArea', [p, u, u, p, C.c_int, C.c_int, C.c_uint, C.c_uint, C.c_int, C.c_int], C.c_int),
             ('XSync', [p, C.c_int], C.c_int), ('XPending', [p], C.c_int),
             ('XNextEvent', [p, C.POINTER(XEvent)], C.c_int), ('XConnectionNumber', [p], C.c_int),
             ('XGetWindowAttributes', [p, u, C.POINTER(WindowAttributes)], C.c_int),
@@ -677,8 +681,14 @@ class Renderer:
             self.x.XChangeWindowAttributes(self.display, self.window, 1 << 9, C.byref(attrs))
             self.x.XStoreName(self.display, self.window, b'Surface Power')
             self.x.XSelectInput(self.display, self.window, 1 << 15)
+            # Frames are composed off screen and copied in one request, so redraws do not flash.
+            self.pixmap = self.x.XCreatePixmap(self.display, self.window, self.width, self.height,
+                                               self.x.XDefaultDepth(self.display, scr))
+            if not self.pixmap:
+                raise RuntimeError('cannot create Power back buffer')
+            self.black, self.white = black, self.x.XWhitePixel(self.display, scr)
             self.gc = self.x.XCreateGC(self.display, self.window, 0, None)
-            self.x.XSetForeground(self.display, self.gc, self.x.XWhitePixel(self.display, scr))
+            self.x.XSetForeground(self.display, self.gc, self.white)
             for name in (b'10x20', b'9x15', b'fixed'):
                 self.font = self.x.XLoadQueryFont(self.display, name)
                 if self.font:
@@ -703,23 +713,32 @@ class Renderer:
         text = line.encode('ascii', 'replace')
         if x is None:
             x = max(0, (self.width - self.x.XTextWidth(self.font, text, len(text))) // 2)
-        self.x.XDrawString(self.display, self.window, self.gc, x, y, text, len(text))
+        self.x.XDrawString(self.display, self.pixmap, self.gc, x, y, text, len(text))
+
+    def present(self):
+        self.x.XCopyArea(self.display, self.pixmap, self.window, self.gc, 0, 0, self.width, self.height, 0, 0)
 
     def draw(self, lines, raised=True, buttons=()):
-        self.lines = tuple(lines)
-        self.buttons = tuple(buttons)
+        lines, buttons = tuple(lines), tuple(buttons)
         if raised:
             self.x.XMapRaised(self.display, self.window)
-        self.x.XClearWindow(self.display, self.window)
-        area = self.height - (button_rects(self.width, self.height, 1)[0][3] + 48 if buttons else 0)
-        start = (area - 36 * (len(lines) - 1)) // 2
-        for index, line in enumerate(lines):
-            self.text(line, None, start + 36 * index)
-        for (left, top, w, h), label in zip(button_rects(self.width, self.height, len(buttons)), buttons):
-            self.x.XDrawRectangle(self.display, self.window, self.gc, left, top, w, h)
-            text = label.encode('ascii', 'replace')
-            self.text(label, left + max(0, (w - self.x.XTextWidth(self.font, text, len(text))) // 2),
-                      top + h // 2 + 6)
+        if (lines, buttons) != (self.lines, self.buttons):
+            self.lines, self.buttons = lines, buttons
+            self.x.XSetForeground(self.display, self.gc, self.black)
+            self.x.XFillRectangle(self.display, self.pixmap, self.gc, 0, 0, self.width, self.height)
+            self.x.XSetForeground(self.display, self.gc, self.white)
+            area = self.height - (button_rects(self.width, self.height, 1)[0][3] + 48 if buttons else 0)
+            start = (area - 36 * (len(lines) - 1)) // 2
+            for index, line in enumerate(lines):
+                self.text(line, None, start + 36 * index)
+            for (left, top, w, h), label in zip(button_rects(self.width, self.height, len(buttons)), buttons):
+                self.x.XDrawRectangle(self.display, self.pixmap, self.gc, left, top, w, h)
+                text = label.encode('ascii', 'replace')
+                self.text(label, left + max(0, (w - self.x.XTextWidth(self.font, text, len(text))) // 2),
+                          top + h // 2 + 6)
+            self.present()
+        elif raised:
+            self.present()
         self.x.XSync(self.display, 0)
 
     def draw_countdown(self, seconds):
@@ -748,7 +767,8 @@ class Renderer:
             self.x.XNextEvent(self.display, C.byref(event))
             exposed |= event.type == 12
         if exposed and self.lines:
-            self.draw(self.lines, raised=False, buttons=self.buttons)
+            self.present()
+            self.x.XSync(self.display, 0)
 
     def viewable(self):
         attrs = WindowAttributes()
@@ -761,6 +781,8 @@ class Renderer:
                 self.x.XFreeFont(self.display, self.font)
             if self.gc:
                 self.x.XFreeGC(self.display, self.gc)
+            if self.pixmap:
+                self.x.XFreePixmap(self.display, self.pixmap)
             if self.window:
                 self.x.XDestroyWindow(self.display, self.window)
             self.x.XCloseDisplay(self.display)
