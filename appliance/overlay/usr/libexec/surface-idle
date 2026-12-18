@@ -266,10 +266,9 @@ class TouchInput:
             for path in sorted(Path('/dev/input').glob('event*')):
                 fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
                 try:
-                    axes = ioctl_bytes(fd, 0x23, 8)
                     if (bit_set(ioctl_bytes(fd, 0x09, 4), 1) and bit_set(ioctl_bytes(fd, 0x20, 8), 3)
                             and bit_set(ioctl_bytes(fd, 0x21, 96), BTN_TOUCH)
-                            and bit_set(axes, 0) and bit_set(axes, 1)):
+                            and bit_set(axes := ioctl_bytes(fd, 0x23, 8), 0) and bit_set(axes, 1)):
                         matches.append(fd)
                         fd = -1
                 finally:
@@ -1160,9 +1159,10 @@ def main():
                     device = None
                     retry_at = now + 2
             leases.poll(controller.acquire_receiver)
-            if had_lease and not leases.granted and isinstance(controller.state.phase, Normal):
-                display.idle()
+            if had_lease and not leases.granted:
                 idle_at = 0
+                if isinstance(controller.state.phase, Normal):
+                    display.idle()
             had_lease = bool(leases.granted)
             if had_lease:
                 last_picture = now
