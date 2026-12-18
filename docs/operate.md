@@ -101,6 +101,19 @@ When no PC is connected, the appliance shows **Surface RT display** and one stat
 
 The idle panel blanks after 60 seconds. An admitted receiver wakes automatic idle blanking. A screen that you turned off with a short Power press stays off across frames and receiver reconnects.
 
+Below the status line, the idle screen lists diagnostics, refreshed every second:
+- the USB devices it sees (the adapter is `35b5:3500`);
+- the `eth0` link state and packet counters;
+- whether the PC answers ARP at `10.42.0.1`;
+- the Wi-Fi address;
+- how long ago the PC last showed a picture.
+
+When the connection is lost, take a photo of this screen before you recover. It records the state that the PC cannot see.
+
+Three touch buttons sit at the bottom: **Restart network** (takes `eth0` down and up), **Reset USB adapter** (rebinds the USB controller that carries the adapter), and **Restart Surface**. Tap a button once, then tap it again within 5 seconds to run it. The result appears under the diagnostics.
+
+Touch works only while the lit idle screen is showing. It does nothing during streaming, during the shutdown confirmation, or after you turned the screen off with Power. A tap on a blanked idle screen only wakes it.
+
 ## Control the screen and shut down
 
 These controls require the new confirmed-power-control release. The preserved base release `6258b2a5368a` does not implement them.

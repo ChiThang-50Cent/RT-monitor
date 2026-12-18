@@ -21,6 +21,14 @@ PREPARE_S = 5.0
 SOCKET_PATH = '/run/user/10000/surface-power.sock'
 INPUT_EVENT = struct.Struct('llHHi')
 KEY_POWER = 116
+BTN_TOUCH = 330
+TAP_S = 1.0
+TAP_TRAVEL = 0.03
+CONFIRM_S = 5.0
+PC_ADDRESS = '10.42.0.1'
+RECOVER = '/usr/sbin/surface-net-recover'
+ACTIONS = (('restart-eth0', 'Restart network'), ('reset-usb', 'Reset USB adapter'),
+           ('reboot', 'Restart Surface'))
 
 
 class ScreenIntent(Enum):
@@ -237,6 +245,207 @@ class PowerInput:
         os.close(self.fd)
 
 
+class TouchInput:
+    """Single-finger taps from the panel touchscreen, as fractions of the panel size."""
+
+    def __init__(self, fd, x_range, y_range):
+        self.fd = fd
+        self.ranges = (x_range, y_range)
+        self.buffer = bytearray()
+        self.dropped = False
+        self.position = [None, None]
+        self.change = None
+        self.press = None
+
+    @classmethod
+    def discover(cls):
+        matches = []
+        try:
+            for path in sorted(Path('/dev/input').glob('event*')):
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+                try:
+                    if (bit_set(ioctl_bytes(fd, 0x09, 4), 1) and bit_set(ioctl_bytes(fd, 0x20, 8), 3)
+                            and bit_set(ioctl_bytes(fd, 0x21, 96), BTN_TOUCH)
+                            and bit_set(ioctl_bytes(fd, 0x23, 8), 0) and bit_set(ioctl_bytes(fd, 0x23, 8), 1)):
+                        matches.append(fd)
+                        fd = -1
+                finally:
+                    if fd >= 0:
+                        os.close(fd)
+            if len(matches) != 1:
+                raise RuntimeError(f'expected one direct touchscreen, found {len(matches)}')
+            fd = matches[0]
+            ranges = [struct.unpack('6i', ioctl_bytes(fd, 0x40 + axis, 24))[1:3] for axis in (0, 1)]
+            if any(high <= low for low, high in ranges):
+                raise ValueError('invalid touchscreen axis range')
+            fcntl.ioctl(fd, (1 << 30) | (4 << 16) | (ord('E') << 8) | 0xa0,
+                        struct.pack('i', time.CLOCK_MONOTONIC))
+            return cls(fd, *ranges)
+        except Exception:
+            for fd in matches:
+                os.close(fd)
+            raise
+
+    def scale(self, axis, value):
+        low, high = self.ranges[axis]
+        return min(1.0, max(0.0, (value - low) / (high - low)))
+
+    def decode(self, chunk):
+        self.buffer.extend(chunk)
+        taps = []
+        while len(self.buffer) >= INPUT_EVENT.size:
+            seconds, micros, kind, code, value = INPUT_EVENT.unpack_from(self.buffer)
+            del self.buffer[:INPUT_EVENT.size]
+            at = seconds + micros / 1000000
+            if kind == 0 and code == 3:
+                self.dropped, self.change, self.press = True, None, None
+            elif self.dropped:
+                if kind == 0 and code == 0:
+                    self.dropped = False
+            elif kind == 3 and code in (0, 1):
+                self.position[code] = value
+            elif kind == 1 and code == BTN_TOUCH:
+                self.change = value
+            elif kind == 0 and code == 0:
+                x, y = self.position
+                if self.change == 1 and x is not None and y is not None:
+                    self.press = (at, self.scale(0, x), self.scale(1, y))
+                elif self.change == 0 and self.press is not None:
+                    started, x0, y0 = self.press
+                    self.press = None
+                    x, y = self.scale(0, x), self.scale(1, y)
+                    if at - started <= TAP_S and abs(x - x0) <= TAP_TRAVEL and abs(y - y0) <= TAP_TRAVEL:
+                        taps.append((x, y, at))
+                self.change = None
+        return taps
+
+    def drain(self):
+        taps = []
+        while True:
+            try:
+                chunk = os.read(self.fd, INPUT_EVENT.size * 64)
+            except BlockingIOError:
+                return taps
+            if not chunk:
+                raise EOFError('touchscreen disconnected')
+            taps.extend(self.decode(chunk))
+
+    def close(self):
+        os.close(self.fd)
+
+
+class RecoveryPanel:
+    """Idle-screen recovery buttons; each action needs a second tap within CONFIRM_S."""
+
+    def __init__(self, start=None):
+        self.start = start or self.start_action
+        self.armed = None
+        self.running = None
+        self.status = None
+
+    @staticmethod
+    def start_action(action):
+        command = ['/sbin/reboot'] if action == 'reboot' else [RECOVER, action]
+        return subprocess.Popen(['doas', '-n', *command], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def labels(self, now):
+        return [('Tap again to confirm' if self.armed and self.armed[0] == index and now < self.armed[1]
+                 else label) for index, (_, label) in enumerate(ACTIONS)]
+
+    def tap(self, index, now):
+        if self.running is not None:
+            return
+        if self.armed and self.armed[0] == index and now < self.armed[1]:
+            self.armed = None
+            action, label = ACTIONS[index]
+            try:
+                self.running = (label, self.start(action))
+                self.status = f'{label}: running...'
+            except OSError as error:
+                report(error)
+                self.status = f'{label}: could not start.'
+        else:
+            self.armed = (index, now + CONFIRM_S)
+
+    def poll(self, now):
+        if self.armed and now >= self.armed[1]:
+            self.armed = None
+        if self.running is not None:
+            label, process = self.running
+            result = process.poll()
+            if result is not None:
+                self.running = None
+                self.status = f'{label}: done.' if result == 0 else f'{label}: failed (exit {result}).'
+
+
+def button_rects(width, height, count):
+    """Return (x, y, w, h) for count equal buttons along the bottom of the panel."""
+    if not count:
+        return []
+    gap, button_h = 24, 80
+    button_w = (width - gap * (count + 1)) // count
+    y = height - gap - button_h
+    return [(gap + index * (button_w + gap), y, button_w, button_h) for index in range(count)]
+
+
+def button_at(rects, x, y):
+    for index, (left, top, w, h) in enumerate(rects):
+        if left <= x < left + w and top <= y < top + h:
+            return index
+    return None
+
+
+def interface_address(name):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            reply = fcntl.ioctl(probe.fileno(), 0x8915, struct.pack('16s16x', name.encode()))
+        return socket.inet_ntoa(reply[20:24])
+    except OSError:
+        return None
+
+
+def network_report(now, last_picture=None, sys_root=Path('/sys'), proc_root=Path('/proc'),
+                   address=interface_address):
+    """Plain diagnostic lines for the idle screen; each source is read independently."""
+    net = sys_root / 'class/net/eth0'
+    adapters = []
+    for device in sorted((sys_root / 'bus/usb/devices').glob('*')):
+        try:
+            vendor = (device / 'idVendor').read_text().strip()
+            if vendor == '1d6b':
+                continue
+            product = (device / 'idProduct').read_text().strip()
+            name = (device / 'product').read_text().strip() if (device / 'product').exists() else ''
+            adapters.append(f'{vendor}:{product} {name}'.strip())
+        except OSError:
+            continue
+    lines = ['USB: ' + (', '.join(adapters) if adapters else 'no device found')]
+    try:
+        carrier = (net / 'carrier').read_text().strip() == '1'
+        rx = int((net / 'statistics/rx_packets').read_text())
+        tx = int((net / 'statistics/tx_packets').read_text())
+        lines.append(f"Ethernet: link {'up' if carrier else 'down'}, received {rx}, sent {tx} packets")
+    except (OSError, ValueError):
+        lines.append('Ethernet: no eth0 interface' if not net.exists() else 'Ethernet: link down')
+    answer = 'unknown'
+    try:
+        for row in (proc_root / 'net/arp').read_text().splitlines()[1:]:
+            fields = row.split()
+            if len(fields) >= 6 and fields[0] == PC_ADDRESS and fields[5] == 'eth0':
+                answer = 'answers' if int(fields[2], 16) & 2 else 'does not answer'
+    except (OSError, ValueError):
+        pass
+    lines.append(f'PC {PC_ADDRESS}: {answer}')
+    wifi = address('mlan0')
+    lines.append(f'Wi-Fi: {wifi}' if wifi else 'Wi-Fi: no address')
+    if last_picture is None:
+        lines.append('No picture from the PC since boot.')
+    else:
+        lines.append(f'Last picture from the PC: {int((now - last_picture) // 60)} min ago')
+    return lines
+
+
 class Backlight:
     def __init__(self, root=Path('/sys/class/backlight')):
         panels = []
@@ -443,6 +652,7 @@ class Renderer:
             ('XLowerWindow', [p, u], C.c_int), ('XRaiseWindow', [p, u], C.c_int),
             ('XClearWindow', [p, u], C.c_int),
             ('XDrawString', [p, u, p, C.c_int, C.c_int, C.c_char_p, C.c_int], C.c_int),
+            ('XDrawRectangle', [p, u, p, C.c_int, C.c_int, C.c_uint, C.c_uint], C.c_int),
             ('XSync', [p, C.c_int], C.c_int), ('XPending', [p], C.c_int),
             ('XNextEvent', [p, C.POINTER(XEvent)], C.c_int), ('XConnectionNumber', [p], C.c_int),
             ('XGetWindowAttributes', [p, u, C.POINTER(WindowAttributes)], C.c_int),
@@ -478,6 +688,9 @@ class Renderer:
             self.x.XSetFont(self.display, self.gc, FontHead.from_address(self.font).fid)
             self.x.XMapRaised(self.display, self.window)
             self.lines = None
+            self.buttons = ()
+            self.details = ()
+            self.labels = ()
             self.draw_idle()
         except Exception:
             self.close()
@@ -486,17 +699,27 @@ class Renderer:
     def fileno(self):
         return self.x.XConnectionNumber(self.display)
 
-    def draw(self, lines, raised=True):
+    def text(self, line, x, y):
+        text = line.encode('ascii', 'replace')
+        if x is None:
+            x = max(0, (self.width - self.x.XTextWidth(self.font, text, len(text))) // 2)
+        self.x.XDrawString(self.display, self.window, self.gc, x, y, text, len(text))
+
+    def draw(self, lines, raised=True, buttons=()):
         self.lines = tuple(lines)
+        self.buttons = tuple(buttons)
         if raised:
             self.x.XMapRaised(self.display, self.window)
         self.x.XClearWindow(self.display, self.window)
-        start = (self.height - 36 * (len(lines) - 1)) // 2
+        area = self.height - (button_rects(self.width, self.height, 1)[0][3] + 48 if buttons else 0)
+        start = (area - 36 * (len(lines) - 1)) // 2
         for index, line in enumerate(lines):
-            text = line.encode('ascii')
-            self.x.XDrawString(self.display, self.window, self.gc,
-                              max(0, (self.width - self.x.XTextWidth(self.font, text, len(text))) // 2),
-                              start + 36 * index, text, len(text))
+            self.text(line, None, start + 36 * index)
+        for (left, top, w, h), label in zip(button_rects(self.width, self.height, len(buttons)), buttons):
+            self.x.XDrawRectangle(self.display, self.window, self.gc, left, top, w, h)
+            text = label.encode('ascii', 'replace')
+            self.text(label, left + max(0, (w - self.x.XTextWidth(self.font, text, len(text))) // 2),
+                      top + h // 2 + 6)
         self.x.XSync(self.display, 0)
 
     def draw_countdown(self, seconds):
@@ -504,9 +727,19 @@ class Renderer:
                    'Release the held Power button now.'])
 
     def draw_idle(self, message=None):
-        self.draw(['Surface RT display', message or network_status()], raised=False)
+        lines = ['Surface RT display', message or network_status()]
+        if self.details:
+            lines += ['', *self.details]
+        self.draw(lines, raised=False, buttons=self.labels)
         self.x.XLowerWindow(self.display, self.window)
         self.x.XSync(self.display, 0)
+
+    def button_at(self, x, y):
+        """Map a tap (panel fractions) to the index of a drawn idle-screen button."""
+        if not self.buttons:
+            return None
+        return button_at(button_rects(self.width, self.height, len(self.buttons)),
+                         x * self.width, y * self.height)
 
     def poll(self):
         exposed = False
@@ -515,7 +748,7 @@ class Renderer:
             self.x.XNextEvent(self.display, C.byref(event))
             exposed |= event.type == 12
         if exposed and self.lines:
-            self.draw(self.lines, raised=False)
+            self.draw(self.lines, raised=False, buttons=self.buttons)
 
     def viewable(self):
         attrs = WindowAttributes()
@@ -806,8 +1039,26 @@ class Controller:
                     self.apply(PowerEvent('shutdown-failed', now, self.state.generation))
 
 
+def handle_taps(taps, renderer, display, controller, leases, panel, now):
+    """Act on taps only while the idle screen is the visible, lit surface; return True to redraw."""
+    redraw = False
+    for x, y, _ in taps:
+        state = controller.state
+        if leases.granted or not isinstance(state.phase, Normal) or state.intent == ScreenIntent.ManualOff:
+            continue
+        if display.blanked():
+            display.awake()
+            display.idle()
+            continue
+        index = renderer.button_at(x, y)
+        if index is not None:
+            panel.tap(index, now)
+            redraw = True
+    return redraw
+
+
 def main():
-    renderer = leases = visibility = device = None
+    renderer = leases = visibility = device = touch = None
     try:
         renderer = Renderer()
         display = DisplayPolicy(renderer)
@@ -815,12 +1066,30 @@ def main():
         leases = LeaseServer()
         visibility = TegraVisibility(renderer)
         controller = Controller(renderer, display, backlight, leases, visibility)
+        panel = RecoveryPanel()
         display.idle()
-        retry_at = 0
+        retry_at = touch_retry_at = 0
         idle_at = 0
         had_lease = False
+        last_picture = None
         while True:
             now = time.monotonic()
+            if touch is None and now >= touch_retry_at:
+                try:
+                    touch = TouchInput.discover()
+                except Exception as error:
+                    report(error)
+                    touch_retry_at = now + 10
+            if touch is not None:
+                try:
+                    if handle_taps(touch.drain(), renderer, display, controller, leases, panel, now):
+                        idle_at = 0
+                except Exception as error:
+                    report(error)
+                    touch.close()
+                    touch = None
+                    touch_retry_at = now + 2
+            panel.poll(now)
             if device is None and now >= retry_at:
                 try:
                     device = PowerInput.discover()
@@ -855,11 +1124,16 @@ def main():
             if had_lease and not leases.granted and isinstance(controller.state.phase, Normal):
                 display.idle()
             had_lease = bool(leases.granted)
+            if had_lease:
+                last_picture = now
             renderer.poll()
             controller.poll(time.monotonic())
             if isinstance(controller.state.phase, Normal) and time.monotonic() >= idle_at:
+                now = time.monotonic()
+                renderer.details = (*network_report(now, last_picture), *([panel.status] if panel.status else []))
+                renderer.labels = tuple(panel.labels(now))
                 renderer.draw_idle(controller.error_message)
-                idle_at = time.monotonic() + 1
+                idle_at = now + 1
             deadline = next_deadline(controller.state)
             timeout = 0.05
             if deadline is not None:
@@ -867,6 +1141,8 @@ def main():
             fds = [renderer.fileno(), *leases.fds()]
             if device is not None:
                 fds.append(device.fd)
+            if touch is not None:
+                fds.append(touch.fd)
             select.select(fds, [], [], timeout)
     except Exception as error:
         report(error)
@@ -874,6 +1150,8 @@ def main():
     finally:
         if device is not None:
             device.close()
+        if touch is not None:
+            touch.close()
         if leases is not None:
             leases.close()
         if visibility is not None:

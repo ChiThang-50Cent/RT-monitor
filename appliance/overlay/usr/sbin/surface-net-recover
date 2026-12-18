@@ -1,0 +1,32 @@
+#!/bin/sh
+# Network recovery actions for the idle-screen buttons, run as root through doas.
+# Only these two fixed arguments are accepted; doas.conf permits exactly these forms.
+#   restart-eth0  take eth0 down and up again (static 10.42.0.2/24 from /etc/network/interfaces)
+#   reset-usb     unbind and rebind the Tegra USB1 controller that carries the ethernet adapter,
+#                 which re-initialises the PHY and re-enumerates the adapter; the udev rule then
+#                 brings eth0 up
+set -eu
+CONTROLLER=7d000000.usb
+DRIVER=/sys/bus/platform/drivers/tegra-usb
+
+if [ "$#" -ne 1 ]; then
+	echo "usage: surface-net-recover restart-eth0|reset-usb" >&2
+	exit 2
+fi
+case "$1" in
+restart-eth0)
+	ifdown --force eth0 || true
+	ifup eth0
+	;;
+reset-usb)
+	if [ -e "$DRIVER/$CONTROLLER" ]; then
+		echo "$CONTROLLER" > "$DRIVER/unbind"
+		sleep 1
+	fi
+	echo "$CONTROLLER" > "$DRIVER/bind"
+	;;
+*)
+	echo "usage: surface-net-recover restart-eth0|reset-usb" >&2
+	exit 2
+	;;
+esac

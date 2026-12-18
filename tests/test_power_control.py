@@ -690,5 +690,191 @@ class ReceiverCleanupBehavior(unittest.TestCase):
             device.drain()
 
 
+def touch_frame(at, *events):
+    seconds, micros = int(at), round((at - int(at)) * 1000000)
+    return b''.join(struct.pack('llHHi', seconds, micros, kind, code, value)
+                    for kind, code, value in (*events, (0, 0, 0)))
+
+
+def press(at, x, y):
+    return touch_frame(at, (3, 0, x), (3, 1, y), (1, power.BTN_TOUCH, 1))
+
+
+def move(at, x, y):
+    return touch_frame(at, (3, 0, x), (3, 1, y))
+
+
+def release(at):
+    return touch_frame(at, (1, power.BTN_TOUCH, 0))
+
+
+class TouchInputBehavior(unittest.TestCase):
+    def touch(self):
+        return power.TouchInput(-1, (0, 4095), (0, 4095))
+
+    def test_short_still_press_is_a_tap_at_its_panel_fraction(self):
+        taps = self.touch().decode(press(5.0, 4095, 2047) + move(5.1, 4090, 2050) + release(5.2))
+        self.assertEqual(len(taps), 1)
+        x, y, at = taps[0]
+        self.assertAlmostEqual(x, 4090 / 4095)
+        self.assertAlmostEqual(y, 2050 / 4095)
+        self.assertAlmostEqual(at, 5.2)
+
+    def test_swipe_and_long_press_are_not_taps(self):
+        touch = self.touch()
+        self.assertEqual(touch.decode(press(1.0, 500, 500) + move(1.1, 900, 500) + release(1.2)), [])
+        self.assertEqual(touch.decode(press(2.0, 500, 500) + release(3.5)), [])
+
+    def test_syn_dropped_discards_the_press_and_resynchronises(self):
+        touch = self.touch()
+        dropped = struct.pack('llHHi', 1, 50000, 0, 3, 0)
+        self.assertEqual(touch.decode(press(1.0, 100, 100) + dropped + release(1.1)), [])
+        self.assertEqual(len(touch.decode(press(2.0, 100, 100) + release(2.1))), 1)
+
+
+class FakeProcess:
+    def __init__(self, result=None):
+        self.result = result
+
+    def poll(self):
+        return self.result
+
+
+class RecoveryPanelBehavior(unittest.TestCase):
+    def setUp(self):
+        self.started = []
+        self.process = FakeProcess()
+        self.panel = power.RecoveryPanel(lambda action: self.started.append(action) or self.process)
+
+    def test_action_needs_a_second_tap_on_the_same_button_within_the_window(self):
+        self.panel.tap(1, 10.0)
+        self.assertEqual(self.panel.labels(10.0)[1], 'Tap again to confirm')
+        self.assertEqual(self.started, [])
+        self.panel.tap(0, 11.0)
+        self.assertEqual(self.started, [])
+        self.panel.tap(0, 11.5)
+        self.assertEqual(self.started, ['restart-eth0'])
+        self.assertEqual(self.panel.status, 'Restart network: running...')
+
+    def test_confirmation_expires(self):
+        self.panel.tap(2, 10.0)
+        self.panel.poll(10.0 + power.CONFIRM_S)
+        self.assertEqual(self.panel.labels(15.0)[2], 'Restart Surface')
+        self.panel.tap(2, 15.1)
+        self.assertEqual(self.started, [])
+
+    def test_result_is_reported_and_taps_wait_for_the_running_action(self):
+        self.panel.tap(1, 1.0)
+        self.panel.tap(1, 1.5)
+        self.panel.tap(0, 2.0)
+        self.panel.tap(0, 2.1)
+        self.assertEqual(self.started, ['reset-usb'])
+        self.process.result = 1
+        self.panel.poll(3.0)
+        self.assertEqual(self.panel.status, 'Reset USB adapter: failed (exit 1).')
+        self.process = FakeProcess(0)
+        self.panel.tap(2, 4.0)
+        self.panel.tap(2, 4.2)
+        self.panel.poll(4.3)
+        self.assertEqual(self.started, ['reset-usb', 'reboot'])
+        self.assertEqual(self.panel.status, 'Restart Surface: done.')
+
+    def test_failure_to_start_is_reported(self):
+        def fail(action):
+            raise OSError('doas missing')
+        panel = power.RecoveryPanel(fail)
+        panel.tap(0, 1.0)
+        with patch.object(power, 'report'):
+            panel.tap(0, 1.1)
+        self.assertEqual(panel.status, 'Restart network: could not start.')
+        self.assertIsNone(panel.running)
+
+
+class TapGatingBehavior(unittest.TestCase):
+    def setUp(self):
+        self.app = Appliance()
+        rects = power.button_rects(1366, 768, 3)
+        self.renderer = types.SimpleNamespace(
+            button_at=lambda x, y: power.button_at(rects, x * 1366, y * 768))
+        self.started = []
+        self.panel = power.RecoveryPanel(lambda action: self.started.append(action) or FakeProcess())
+        left, top, w, h = rects[2]
+        self.reboot = ((left + w / 2) / 1366, (top + h / 2) / 768, 0)
+
+    def taps(self, *taps):
+        return power.handle_taps(list(taps), self.renderer, self.app.display, self.app.controller,
+                                 self.app.leases, self.panel, 1.0)
+
+    def test_button_tap_arms_only_on_the_lit_idle_screen(self):
+        self.assertTrue(self.taps(self.reboot))
+        self.assertEqual(self.panel.armed[0], 2)
+        self.assertFalse(self.taps((0.5, 0.2, 0)))
+
+    def test_taps_are_ignored_while_streaming_confirming_or_manually_off(self):
+        self.app.leases.granted.add(object())
+        self.assertFalse(self.taps(self.reboot, self.reboot))
+        self.app.leases.granted.clear()
+        self.app.short(0)
+        self.assertEqual(self.app.controller.state.intent, power.ScreenIntent.ManualOff)
+        self.assertFalse(self.taps(self.reboot, self.reboot))
+        self.app.short(1)
+        self.app.hold(2)
+        self.assertFalse(self.taps(self.reboot, self.reboot))
+        self.assertEqual(self.started, [])
+        self.assertIsNone(self.panel.armed)
+
+    def test_tap_on_blanked_panel_only_wakes_it(self):
+        self.app.display.off = True
+        self.assertFalse(self.taps(self.reboot))
+        self.assertFalse(self.app.display.off)
+        self.assertIsNone(self.panel.armed)
+
+
+class NetworkReportBehavior(unittest.TestCase):
+    def tree(self, files):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        for name, text in files.items():
+            put = root / name
+            put.parent.mkdir(parents=True, exist_ok=True)
+            put.write_text(text)
+        return root
+
+    def test_connected_adapter_and_answering_pc(self):
+        root = self.tree({
+            'sys/bus/usb/devices/usb1/idVendor': '1d6b\n', 'sys/bus/usb/devices/usb1/idProduct': '0002\n',
+            'sys/bus/usb/devices/1-1/idVendor': '35b5\n', 'sys/bus/usb/devices/1-1/idProduct': '3500\n',
+            'sys/bus/usb/devices/1-1/product': 'SZNX LAN 100M\n',
+            'sys/class/net/eth0/carrier': '1\n', 'sys/class/net/eth0/statistics/rx_packets': '12\n',
+            'sys/class/net/eth0/statistics/tx_packets': '34\n',
+            'proc/net/arp': 'IP address HW type Flags HW address Mask Device\n'
+                            '10.42.0.1 0x1 0x2 00:00:5e:00:53:02 * eth0\n'})
+        lines = power.network_report(700.0, 100.0, root / 'sys', root / 'proc', lambda name: '192.168.1.165')
+        self.assertEqual(lines, ['USB: 35b5:3500 SZNX LAN 100M', 'Ethernet: link up, received 12, sent 34 packets',
+                                 'PC 10.42.0.1: answers', 'Wi-Fi: 192.168.1.165',
+                                 'Last picture from the PC: 10 min ago'])
+
+    def test_missing_adapter_and_silent_pc(self):
+        root = self.tree({
+            'sys/bus/usb/devices/usb1/idVendor': '1d6b\n',
+            'proc/net/arp': 'IP address HW type Flags HW address Mask Device\n'
+                            '10.42.0.1 0x1 0x0 00:00:00:00:00:00 * eth0\n'})
+        lines = power.network_report(5.0, None, root / 'sys', root / 'proc', lambda name: None)
+        self.assertEqual(lines, ['USB: no device found', 'Ethernet: no eth0 interface',
+                                 'PC 10.42.0.1: does not answer', 'Wi-Fi: no address',
+                                 'No picture from the PC since boot.'])
+
+
+class ButtonLayoutBehavior(unittest.TestCase):
+    def test_buttons_fit_the_panel_and_hit_testing_matches_them(self):
+        rects = power.button_rects(1366, 768, 3)
+        for index, (left, top, w, h) in enumerate(rects):
+            self.assertTrue(0 <= left and left + w <= 1366 and 0 <= top and top + h <= 768)
+            self.assertEqual(power.button_at(rects, left + w // 2, top + h // 2), index)
+        self.assertLessEqual(rects[0][0] + rects[0][2], rects[1][0])
+        self.assertIsNone(power.button_at(rects, 683, 100))
+
+
 if __name__ == '__main__':
     unittest.main()
