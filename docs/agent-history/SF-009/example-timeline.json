@@ -1,0 +1,396 @@
+{
+  "counts": {
+    "initcalls": 2,
+    "markers": 29,
+    "missing": 3,
+    "stages": 18
+  },
+  "journal_events": [
+    {
+      "kernel": 15.2,
+      "line": "raw encoder caps: video/x-raw",
+      "mono": 415.2,
+      "wall": 1796045115.2
+    },
+    {
+      "kernel": 18.5,
+      "line": "receiver batch {\"frames\":100,\"visible_count\":100}",
+      "mono": 418.5,
+      "wall": 1796045118.5
+    },
+    {
+      "kernel": 18.8,
+      "line": "first validated ACK: seq=0",
+      "mono": 418.8,
+      "wall": 1796045118.8
+    }
+  ],
+  "kernel_entry_mono": 400.0,
+  "meta": {
+    "anchor": "kernel_entry_mono = ssh midpoint - /proc/uptime",
+    "anchor_uncertainty_ms": 5,
+    "expected_release": "15ee7e9b9f2cec2f5e5e0a58",
+    "host_clock": "monotonic",
+    "hz": 100,
+    "kernel_clock": "printk seconds since start_kernel",
+    "source_release": "15ee7e9b9f2cec2f5e5e0a58",
+    "wall_clock": "host NTP"
+  },
+  "missing": [
+    {
+      "duration_s": 300.0,
+      "end_host_mono": 400.0,
+      "reason": "no firmware/EFI timer reaches Linux; video or EFI instrumentation only",
+      "start_host_mono": 100.0,
+      "uncertainty_ms": 505,
+      "what": "pre-kernel (firmware + EFI chain + stub + decompression)"
+    },
+    {
+      "duration_s": 1.05,
+      "end_host_mono": 401.05,
+      "reason": "initramfs /dev/kmsg unavailable before devtmpfs",
+      "start_host_mono": 400.0,
+      "what": "kernel start_kernel to first initramfs marker"
+    },
+    {
+      "duration_s": 0.59,
+      "end_host_mono": 408.9,
+      "reason": "no /dev/kmsg between the two markers",
+      "start_host_mono": 408.31,
+      "what": "initramfs_final to userspace_start (umounts, switch_root, OpenRC to devfs)"
+    }
+  ],
+  "press_mono": 100.0,
+  "press_wall": 1796044800.0,
+  "service_timing": [
+    {
+      "dependency_wait_s": 2.0,
+      "execution_to_ready_s": 4.57,
+      "note": "start = /proc/<pid>/stat starttime/HZ (kernel clock); ready = protocol evidence",
+      "ready_kernel": 15.47,
+      "service": "sshd",
+      "start_kernel": 10.9
+    },
+    {
+      "dependency_wait_s": 6.67,
+      "execution_to_ready_s": 1.06,
+      "note": "start = /proc/<pid>/stat starttime/HZ (kernel clock); ready = protocol evidence",
+      "ready_kernel": 16.63,
+      "service": "Xorg",
+      "start_kernel": 15.57
+    },
+    {
+      "dependency_wait_s": 9.52,
+      "execution_to_ready_s": 0.38,
+      "note": "start = /proc/<pid>/stat starttime/HZ (kernel clock); ready = protocol evidence",
+      "ready_kernel": 18.8,
+      "service": "python3",
+      "start_kernel": 18.42
+    }
+  ],
+  "stages": [
+    {
+      "duration_s": 0.0031,
+      "end_host_mono": 400.412,
+      "end_kernel": 0.412,
+      "kind": "initcall",
+      "name": "initcall:tegra_clock_init",
+      "source": "initcall_debug",
+      "start_host_mono": 400.409,
+      "start_kernel": 0.4089,
+      "uncertainty_ms": 1
+    },
+    {
+      "duration_s": 0.0042,
+      "end_host_mono": 400.87,
+      "end_kernel": 0.87,
+      "kind": "initcall",
+      "name": "initcall:mmc_rescan",
+      "source": "initcall_debug",
+      "start_host_mono": 400.866,
+      "start_kernel": 0.8658,
+      "uncertainty_ms": 1
+    },
+    {
+      "detail": "",
+      "duration_s": 0.0,
+      "end_host_mono": 401.05,
+      "end_kernel": 1.05,
+      "end_wall": 1796045101.05,
+      "kind": "point",
+      "name": "initramfs",
+      "source": "SF009 point marker / printk",
+      "start_host_mono": 401.05,
+      "start_kernel": 1.05,
+      "start_wall": 1796045101.05,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "count=3",
+      "duration_s": 0.22,
+      "end_host_mono": 401.32,
+      "end_kernel": 1.32,
+      "end_wall": 1796045101.32,
+      "kind": "marker",
+      "name": "modules",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 401.1,
+      "start_kernel": 1.1,
+      "start_wall": 1796045101.1,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "attempts=0",
+      "duration_s": 0.07,
+      "end_host_mono": 401.47,
+      "end_kernel": 1.47,
+      "end_wall": 1796045101.47,
+      "kind": "marker",
+      "name": "uuid",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 401.4,
+      "start_kernel": 1.4,
+      "start_wall": 1796045101.4,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.08,
+      "end_host_mono": 401.56,
+      "end_kernel": 1.56,
+      "end_wall": 1796045101.56,
+      "kind": "marker",
+      "name": "boot_mount",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 401.48,
+      "start_kernel": 1.48,
+      "start_wall": 1796045101.48,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.01,
+      "end_host_mono": 401.61,
+      "end_kernel": 1.61,
+      "end_wall": 1796045101.61,
+      "kind": "marker",
+      "name": "release_parse",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 401.6,
+      "start_kernel": 1.6,
+      "start_wall": 1796045101.6,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.02,
+      "end_host_mono": 401.64,
+      "end_kernel": 1.64,
+      "end_wall": 1796045101.64,
+      "kind": "marker",
+      "name": "descriptor",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 401.62,
+      "start_kernel": 1.62,
+      "start_wall": 1796045101.62,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 6.25,
+      "end_host_mono": 407.9,
+      "end_kernel": 7.9,
+      "end_wall": 1796045107.9,
+      "kind": "marker",
+      "name": "base_sha",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 401.65,
+      "start_kernel": 1.65,
+      "start_wall": 1796045101.65,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.07,
+      "end_host_mono": 408.02,
+      "end_kernel": 8.02,
+      "end_wall": 1796045108.02,
+      "kind": "marker",
+      "name": "extension_sha",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 407.95,
+      "start_kernel": 7.95,
+      "start_wall": 1796045107.95,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.04,
+      "end_host_mono": 408.09,
+      "end_kernel": 8.09,
+      "end_wall": 1796045108.09,
+      "kind": "marker",
+      "name": "base_mount",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 408.05,
+      "start_kernel": 8.05,
+      "start_wall": 1796045108.05,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.04,
+      "end_host_mono": 408.14,
+      "end_kernel": 8.14,
+      "end_wall": 1796045108.14,
+      "kind": "marker",
+      "name": "extension_mount",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 408.1,
+      "start_kernel": 8.1,
+      "start_wall": 1796045108.1,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.02,
+      "end_host_mono": 408.17,
+      "end_kernel": 8.17,
+      "end_wall": 1796045108.17,
+      "kind": "marker",
+      "name": "tmpfs",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 408.15,
+      "start_kernel": 8.15,
+      "start_wall": 1796045108.15,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.06,
+      "end_host_mono": 408.24,
+      "end_kernel": 8.24,
+      "end_wall": 1796045108.24,
+      "kind": "marker",
+      "name": "overlay",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 408.18,
+      "start_kernel": 8.18,
+      "start_wall": 1796045108.18,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.02,
+      "end_host_mono": 408.27,
+      "end_kernel": 8.27,
+      "end_wall": 1796045108.27,
+      "kind": "marker",
+      "name": "media_move",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 408.25,
+      "start_kernel": 8.25,
+      "start_wall": 1796045108.25,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.02,
+      "end_host_mono": 408.3,
+      "end_kernel": 8.3,
+      "end_wall": 1796045108.3,
+      "kind": "marker",
+      "name": "mount_moves",
+      "source": "SF009 marker / printk",
+      "start_host_mono": 408.28,
+      "start_kernel": 8.28,
+      "start_wall": 1796045108.28,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.0,
+      "end_host_mono": 408.31,
+      "end_kernel": 8.31,
+      "end_wall": 1796045108.31,
+      "kind": "point",
+      "name": "initramfs_final",
+      "source": "SF009 point marker / printk",
+      "start_host_mono": 408.31,
+      "start_kernel": 8.31,
+      "start_wall": 1796045108.31,
+      "uncertainty_ms": 6
+    },
+    {
+      "detail": "",
+      "duration_s": 0.0,
+      "end_host_mono": 408.9,
+      "end_kernel": 8.9,
+      "end_wall": 1796045108.9,
+      "kind": "point",
+      "name": "userspace_start",
+      "source": "SF009 point marker / printk",
+      "start_host_mono": 408.9,
+      "start_kernel": 8.9,
+      "start_wall": 1796045108.9,
+      "uncertainty_ms": 6
+    }
+  ],
+  "validation": {
+    "collector_boot_id": "boot-example",
+    "collector_release": "15ee7e9b9f2cec2f5e5e0a58",
+    "expected_release": "15ee7e9b9f2cec2f5e5e0a58",
+    "harness_boot_id": "boot-example",
+    "harness_release": "appliance.release=15ee7e9b9f2cec2f5e5e0a58",
+    "host_boot_id": "host-example",
+    "journal_events_kept": 3,
+    "journal_filter": "boot id + run bounds",
+    "missing_markers": [],
+    "reasons": [],
+    "required_markers": [
+      "initramfs",
+      "initramfs_final",
+      "userspace_start",
+      "modules",
+      "uuid",
+      "boot_mount",
+      "release_parse",
+      "descriptor",
+      "base_sha",
+      "extension_sha",
+      "base_mount",
+      "extension_mount",
+      "tmpfs",
+      "overlay",
+      "media_move",
+      "mount_moves"
+    ],
+    "run_valid": true
+  },
+  "video_events": [
+    {
+      "kernel": 2.0,
+      "label": "first_light",
+      "source": "video review",
+      "wall": 1796045102.0
+    },
+    {
+      "kernel": 9.0,
+      "label": "bootshim_first_line",
+      "source": "video review",
+      "wall": 1796045109.0
+    },
+    {
+      "kernel": 0.0,
+      "label": "kernel_first_line",
+      "source": "video review",
+      "wall": 1796045100.0
+    },
+    {
+      "kernel": 124.0,
+      "label": "desktop_visible",
+      "source": "video review",
+      "wall": 1796045224.0
+    }
+  ]
+}
