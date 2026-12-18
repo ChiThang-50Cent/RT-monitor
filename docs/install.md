@@ -29,7 +29,9 @@ The cache is `~/.cache/surface-appliance/`. The extension installs signed APK ad
 	python3 appliance/build-internal-efi.py --out "$HOME/surface-releases/internal-efi"
 	```
 
-	The builder prints the release ID and bundle path. It reuses the proven EFI kernel and device tree, builds the extension and its initramfs, and does not install onto the Surface.
+	The builder prints the release ID and bundle path. It reuses the proven EFI kernel and device tree, builds the extension and its initramfs, and does not install onto the Surface. It packages `surface-boot.efi` as `EFI/BOOT/shell.efi` (see `appliance/DESIGN.md`), so the cached LLVM toolchain must be present.
+
+	To change only the shared EFI files, add `--payload-from "$HOME/surface-releases/internal-efi/<old-id>"`. The new release then carries the old release's extension, initramfs, kernel, and device tree unchanged.
 
 2. Set `BUNDLE` to the printed path and choose a new backup directory on the PC:
 

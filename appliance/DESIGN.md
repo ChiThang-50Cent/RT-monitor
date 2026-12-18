@@ -53,7 +53,7 @@ The PC installer verifies the bundle, USB transport, FAT UUID and mount associat
 
 ### EFI handoff and observed boot
 
-The internal chain uses Windows Boot Manager, the retained BootShim, the OpenRT ARM EFI shell, and generated `startup.nsh`. The script finds the internal volume through `surface-appliance-internal.id`, then loads the namespaced `zImage`, `initramfs`, and EFI-specific device tree. It preserves `efi=noruntime`. Extlinux is not part of this startup path.
+The internal chain uses Windows Boot Manager, the retained BootShim, `surface-boot.efi` (`appliance/efi-loader/`), and generated `startup.nsh`. The BootShim starts `\EFI\BOOT\shell.efi`, which is now `surface-boot.efi`: it reads the `\appliance\<id>\zImage …` line of `startup.nsh` and starts that kernel through the BootShim's hooked `LoadImage`, with the whole line as its command line. This skips the OpenRT ARM EFI shell, which waited about 130 s before running `startup.nsh` (owner video, 2026-12-19). If the direct start fails before the kernel takes over, `surface-boot.efi` starts the proven shell embedded in it. The shell then runs `startup.nsh`, finds the internal volume through `surface-appliance-internal.id`, and loads the namespaced `zImage`, `initramfs`, and EFI-specific device tree. Both paths preserve `efi=noruntime`. Extlinux is not part of this startup path.
 
 `build-internal-efi.py` verifies the retained chain against `nura/coldboot/nv-efi-kernel-probe/manifest.json` before packaging it. Keep those exact source artifacts and their hashes. That manifest records the earlier kernel packaging probe, including its original verification limits. Later physical observations belong in `nura/coldboot/decisions.tsv`, not in the frozen source manifest.
 

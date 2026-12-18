@@ -24,7 +24,90 @@ def copy(source, destination):
     destination.chmod(0o644)
 
 
-def build(out):
+def startup_script(cmdline):
+    """Return startup.nsh; surface-boot.efi runs its kernel line, the fallback shell runs all of it."""
+    return 'echo -off\necho SURFACE INTERNAL EFI APPLIANCE\nfor %a run (0 9)\n  if exist fs%a:\\surface-appliance-internal.id then\n    fs%a:\n    goto boot\n  endif\nendfor\necho ERROR: Internal volume not found.\ngoto end\n:boot\n' + cmdline + '\necho ERROR: Kernel returned. Status %lasterror%\n:end\n'
+
+
+def build_payloads(work, base, package):
+    """Build the extension and initramfs from this tree; return payload paths, inventory, and input digests."""
+    kernel = Path.home() / '.cache/surface-appliance/out/kernel'
+    overlay = work / 'overlay'
+    inventory = package_payload.stage_extension_packages(base, overlay)
+    for path in (HERE / 'overlay').rglob('*'):
+        relative = path.relative_to(HERE / 'overlay')
+        target = overlay / relative
+        if '__pycache__' in relative.parts or path.suffix == '.pyc':
+            continue
+        if path.is_dir() and not path.is_symlink():
+            if target.is_symlink() or (target.exists() and not target.is_dir()):
+                raise ValueError('source overlay directory collision: ' + str(relative))
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            if target.exists() or target.is_symlink():
+                raise ValueError('source overlay collides with package: ' + str(relative))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                target.symlink_to(os.readlink(path))
+            else:
+                shutil.copy2(path, target)
+    if (overlay / 'lib/modules').exists():
+        raise ValueError('extension must not contain modules')
+    for path in overlay.rglob('*'):
+        if not path.is_symlink() and not (path.is_file() or path.is_dir()):
+            raise ValueError('extension contains special file: ' + str(path))
+        if path.name.startswith('.wh.'):
+            raise ValueError('extension whiteouts are not supported')
+    modes = {'etc/doas.conf': 0o400, 'etc/shadow': 0o640, 'etc/ssh/sshd_config': 0o600, 'usr/sbin/surface-boot-select': 0o755, 'home/user': 0o755, 'home/user/display_receiver.py': 0o755}
+    for name, mode in modes.items():
+        path = overlay / name
+        if path.exists():
+            path.chmod(mode)
+    for path in (overlay / 'etc/init.d').glob('surface-*'):
+        path.chmod(0o755)
+    for path in (overlay / 'home/user').glob('*.py'):
+        if path.name != 'display_receiver.py':
+            path.chmod(0o644)
+    pseudo = work / 'ownership.pseudo'
+    lines = []
+    for path in sorted(overlay.rglob('*')):
+        relative = path.relative_to(overlay).as_posix()
+        if any(c.isspace() for c in relative):
+            raise ValueError('unsupported pseudo filename')
+        uid = 10000 if relative == 'home/user' or relative.startswith('home/user/') else 0
+        name = '/' + relative
+        lines.append(f'{name} m {stat.S_IMODE(path.lstat().st_mode):o} {uid} {uid}\n')
+    pseudo.write_text(''.join(lines))
+    extension = work / 'extension.squashfs'
+    subprocess.run(['mksquashfs', str(overlay), str(extension), '-comp', 'gzip', '-root-uid', '0', '-root-gid', '0', '-root-mode', '755', '-pf', str(pseudo), '-noappend', '-no-progress', '-processors', '1', '-mkfs-time', '0', '-all-time', '0'], check=True)
+    descriptor = work / 'release.conf'
+    descriptor.write_text(f'format=surface-extension-v1\nbase_id={efi.BASE_ID}\nbase_sha256={efi.BASE_SHA}\nextension_sha256={efi.digest(extension)}\n')
+    initout = work / 'init-build'
+    initout.mkdir()
+    (initout / 'kernel').symlink_to(kernel, target_is_directory=True)
+    subprocess.run(['bash', str(HERE / 'build-initramfs.sh'), str(initout), str(descriptor)], check=True)
+    payloads = {'extension.squashfs': extension, 'release.conf': descriptor, 'initramfs': initout / 'initramfs', 'zImage': package / 'zImage', 'tegra30-microsoft-surface-rt-efi.dtb': package / 'tegra30-microsoft-surface-rt-efi.dtb'}
+    inputs = {'packages_lock_sha256': efi.digest(HERE / 'packages.lock'), 'init_source_sha256': efi.digest(HERE / 'initramfs/init'), 'package_payload_sha256': efi.digest(HERE / 'package_payload.py'), 'package_inventory_sha256': efi.digest(inventory)}
+    return payloads, inventory, inputs
+
+
+def reuse_payloads(bundle):
+    """Take the namespaced payload of a verified bundle unchanged, so only the shared EFI files differ."""
+    bundle = bundle.expanduser().resolve()
+    manifest = efi.load_bundle(bundle)
+    source = manifest['identity']
+    namespace = f"appliance/{manifest['release_id']}/"
+    by_target = {entry['target']: bundle / entry['source'] for entry in manifest['files']}
+    payloads = {name: by_target[namespace + name] for name in source['payload_sha256']}
+    inventory = bundle / 'package-inventory.json'
+    if efi.digest(inventory) != source['package_inventory_sha256']:
+        raise ValueError('source package inventory checksum mismatch')
+    inputs = {name: source[name] for name in ('packages_lock_sha256', 'init_source_sha256', 'package_payload_sha256', 'package_inventory_sha256')}
+    inputs['payload_release_id'] = manifest['release_id']
+    return payloads, inventory, inputs
+
+
+def build(out, payload_from=None):
     out = out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
     base = Path.home() / f'surface-releases/{efi.BASE_ID}/rootfs.squashfs'
@@ -36,71 +119,22 @@ def build(out):
     for name, expected in original['output_sha256'].items():
         if efi.file_state(efi.safe_path(package, name)) != expected:
             raise ValueError('proven EFI source mismatch: ' + name)
-    kernel = Path.home() / '.cache/surface-appliance/out/kernel'
     with tempfile.TemporaryDirectory(prefix='.internal-efi-', dir=out) as temporary:
         work = Path(temporary)
-        overlay = work / 'overlay'
-        inventory = package_payload.stage_extension_packages(base, overlay)
-        for path in (HERE / 'overlay').rglob('*'):
-            relative = path.relative_to(HERE / 'overlay')
-            target = overlay / relative
-            if '__pycache__' in relative.parts or path.suffix == '.pyc':
-                continue
-            if path.is_dir() and not path.is_symlink():
-                if target.is_symlink() or (target.exists() and not target.is_dir()):
-                    raise ValueError('source overlay directory collision: ' + str(relative))
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                if target.exists() or target.is_symlink():
-                    raise ValueError('source overlay collides with package: ' + str(relative))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if path.is_symlink():
-                    target.symlink_to(os.readlink(path))
-                else:
-                    shutil.copy2(path, target)
-        if (overlay / 'lib/modules').exists():
-            raise ValueError('extension must not contain modules')
-        for path in overlay.rglob('*'):
-            if not path.is_symlink() and not (path.is_file() or path.is_dir()):
-                raise ValueError('extension contains special file: ' + str(path))
-            if path.name.startswith('.wh.'):
-                raise ValueError('extension whiteouts are not supported')
-        modes = {'etc/doas.conf': 0o400, 'etc/shadow': 0o640, 'etc/ssh/sshd_config': 0o600, 'usr/sbin/surface-boot-select': 0o755, 'home/user': 0o755, 'home/user/display_receiver.py': 0o755}
-        for name, mode in modes.items():
-            path = overlay / name
-            if path.exists():
-                path.chmod(mode)
-        for path in (overlay / 'etc/init.d').glob('surface-*'):
-            path.chmod(0o755)
-        for path in (overlay / 'home/user').glob('*.py'):
-            if path.name != 'display_receiver.py':
-                path.chmod(0o644)
-        pseudo = work / 'ownership.pseudo'
-        lines = []
-        for path in sorted(overlay.rglob('*')):
-            relative = path.relative_to(overlay).as_posix()
-            if any(c.isspace() for c in relative):
-                raise ValueError('unsupported pseudo filename')
-            uid = 10000 if relative == 'home/user' or relative.startswith('home/user/') else 0
-            name = '/' + relative
-            lines.append(f'{name} m {stat.S_IMODE(path.lstat().st_mode):o} {uid} {uid}\n')
-        pseudo.write_text(''.join(lines))
-        extension = work / 'extension.squashfs'
-        subprocess.run(['mksquashfs', str(overlay), str(extension), '-comp', 'gzip', '-root-uid', '0', '-root-gid', '0', '-root-mode', '755', '-pf', str(pseudo), '-noappend', '-no-progress', '-processors', '1', '-mkfs-time', '0', '-all-time', '0'], check=True)
-        descriptor = work / 'release.conf'
-        descriptor.write_text(f'format=surface-extension-v1\nbase_id={efi.BASE_ID}\nbase_sha256={efi.BASE_SHA}\nextension_sha256={efi.digest(extension)}\n')
-        initout = work / 'init-build'
-        initout.mkdir()
-        (initout / 'kernel').symlink_to(kernel, target_is_directory=True)
-        subprocess.run(['bash', str(HERE / 'build-initramfs.sh'), str(initout), str(descriptor)], check=True)
+        if payload_from is None:
+            payloads, inventory, inputs = build_payloads(work, base, package)
+        else:
+            payloads, inventory, inputs = reuse_payloads(payload_from)
         artifact = work / 'bundle'
         artifact.mkdir()
-        payloads = {'extension.squashfs': extension, 'release.conf': descriptor, 'initramfs': initout / 'initramfs', 'zImage': package / 'zImage', 'tegra30-microsoft-surface-rt-efi.dtb': package / 'tegra30-microsoft-surface-rt-efi.dtb'}
         shared = {name: package / name for name in original['output_sha256'] if name.startswith('EFI/')}
         shared['EFI/Microsoft/Boot/bootmgfw.efi'] = package / 'EFI/BOOT/BOOTARM.EFI'
-        identity = {'format': 'surface-internal-efi-v1', 'base_id': efi.BASE_ID, 'base_sha256': efi.BASE_SHA, 'descriptor_sha256': efi.digest(descriptor), 'payload_sha256': {name: efi.digest(path) for name, path in payloads.items()}, 'shared_sha256': {name: efi.digest(path) for name, path in shared.items()}, 'source_manifest_sha256': efi.digest(proven / 'manifest.json'), 'packages_lock_sha256': efi.digest(HERE / 'packages.lock'), 'installer_sha256': efi.digest(HERE / 'install/internal-efi-pc.py'), 'builder_sha256': efi.digest(Path(__file__)), 'init_source_sha256': efi.digest(HERE / 'initramfs/init'), 'compression': 'gzip'}
-        identity['package_payload_sha256'] = efi.digest(HERE / 'package_payload.py')
-        identity['package_inventory_sha256'] = efi.digest(inventory)
+        # The BootShim starts \EFI\BOOT\shell.efi; surface-boot.efi takes that name and embeds the proven shell.
+        loader = work / 'surface-boot.efi'
+        subprocess.run(['bash', str(HERE / 'efi-loader/build.sh'), str(loader)], check=True)
+        shared['EFI/BOOT/shell.efi'] = loader
+        identity = {'format': 'surface-internal-efi-v1', 'base_id': efi.BASE_ID, 'base_sha256': efi.BASE_SHA, 'descriptor_sha256': efi.digest(payloads['release.conf']), 'payload_sha256': {name: efi.digest(path) for name, path in payloads.items()}, 'shared_sha256': {name: efi.digest(path) for name, path in shared.items()}, 'source_manifest_sha256': efi.digest(proven / 'manifest.json'), 'installer_sha256': efi.digest(HERE / 'install/internal-efi-pc.py'), 'builder_sha256': efi.digest(Path(__file__)), 'compression': 'gzip'}
+        identity.update(inputs)
         rid = hashlib.sha256(efi.canonical(identity)).hexdigest()[:24]
         namespace = f'appliance/{rid}'
         files = []
@@ -124,7 +158,7 @@ def build(out):
         prefix = '\\' + namespace.replace('/', '\\') + '\\'
         cmdline = prefix + 'zImage initrd=' + prefix + 'initramfs dtb=' + prefix + 'tegra30-microsoft-surface-rt-efi.dtb ' + ' '.join(args)
         startup = work / 'startup.nsh'
-        startup.write_text('echo -off\necho SURFACE INTERNAL EFI APPLIANCE\nfor %a run (0 9)\n  if exist fs%a:\\surface-appliance-internal.id then\n    fs%a:\n    goto boot\n  endif\nendfor\necho ERROR: Internal volume not found.\ngoto end\n:boot\n' + cmdline + '\necho ERROR: Kernel returned. Status %lasterror%\n:end\n')
+        startup.write_text(startup_script(cmdline))
         add(startup, 'startup.nsh', 30)
         copy(package / 'initramfs', artifact / 'recovery/proven-initramfs')
         copy(proven / 'manifest.json', artifact / 'recovery/source-manifest.json')
@@ -158,8 +192,9 @@ def build(out):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--payload-from', type=Path, help='reuse the extension, initramfs, and kernel of this built bundle')
     options = parser.parse_args()
     try:
-        build(options.out)
+        build(options.out, options.payload_from)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         parser.exit(1, f'build-internal-efi: {exc}\n')
