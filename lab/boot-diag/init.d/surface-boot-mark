@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+
+description="SF009 userspace start marker (diagnostic)"
+
+depend() {
+    need devfs
+    after devfs
+    before udev
+}
+
+start() {
+    ebegin "SF009 userspace start marker"
+    printf '<6>SF009 op=userspace_start point\n' > /dev/kmsg 2>/dev/null || true
+    eend 0
+}

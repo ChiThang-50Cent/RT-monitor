@@ -1,0 +1,15 @@
+#!/bin/sh
+# SF-009 restricted boot-trace collector (diagnostic release only).
+# Root via a single doas rule; no arguments; read-only; output bounded by log_buf_len.
+set -eu
+[ "$#" = 0 ] || { echo "surface-boot-trace: no arguments accepted" >&2; exit 2; }
+
+echo "# SF009 boot trace"
+echo "# section meta"
+cat /proc/uptime
+cat /proc/sys/kernel/random/boot_id
+cat /proc/cmdline
+echo "# section printk"
+cat /proc/sys/kernel/printk
+echo "# section dmesg"
+dmesg
