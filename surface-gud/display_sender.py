@@ -135,6 +135,7 @@ class Connection:
         self.inputs = deque()
         self.pending = {}
         self.next_ack = 0
+        self.first_ack_logged = False
         self.encoder = None
         self.process = None
         self.threads = []
@@ -205,6 +206,9 @@ class Connection:
                             submitted, source_time, size = self.pending.pop(sequence)
                             self.next_ack += 1
                             self.admitted -= 1
+                            if not self.first_ack_logged:
+                                self.first_ack_logged = True
+                                log(f"first validated ACK: seq={sequence}")
                             if source_time is not None:
                                 ages.append((now - source_time) * 1000)
                             wires.append((now - submitted) * 1000)
