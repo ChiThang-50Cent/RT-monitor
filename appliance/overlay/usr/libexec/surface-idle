@@ -406,22 +406,25 @@ def interface_address(name):
 
 
 def pc_neighbour(run=subprocess.run):
-    """Return the kernel's ARP state for the PC after nudging it to revalidate the entry.
+    """Return the kernel's ARP state for the PC, nudging any unconfirmed entry to revalidate.
 
     A cached entry stays complete long after the PC stops answering; any datagram to the PC
     moves a stale entry through probing to REACHABLE or FAILED within about eight seconds.
+    A REACHABLE entry needs no traffic, which keeps the PC firewall's drop log quiet.
     """
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.sendto(b'', (PC_ADDRESS, 9))
-    except OSError:
-        pass
     try:
         fields = run(['ip', '-4', 'neigh', 'show', PC_ADDRESS, 'dev', 'eth0'],
                      capture_output=True, text=True, timeout=2).stdout.split()
     except (OSError, subprocess.SubprocessError):
         return None
-    return fields[-1] if fields else None
+    state = fields[-1] if fields else None
+    if state != 'REACHABLE':
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.sendto(b'', (PC_ADDRESS, 9))
+        except OSError:
+            pass
+    return state
 
 
 def network_report(now, last_picture=None, sys_root=Path('/sys'), neighbour=pc_neighbour,

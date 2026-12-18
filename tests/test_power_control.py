@@ -871,9 +871,13 @@ class NetworkReportBehavior(unittest.TestCase):
         def run(command, **kwargs):
             self.assertEqual(command, ['ip', '-4', 'neigh', 'show', '10.42.0.1', 'dev', 'eth0'])
             return types.SimpleNamespace(stdout=self.output)
-        with patch.object(power.socket.socket, 'sendto'):
+        with patch.object(power.socket.socket, 'sendto') as sendto:
             self.output = '10.42.0.1 lladdr 00:00:5e:00:53:02 ref 1 used 0/0/0 probes 1 REACHABLE\n'
             self.assertEqual(power.pc_neighbour(run), 'REACHABLE')
+            sendto.assert_not_called()
+            self.output = '10.42.0.1 lladdr 00:00:5e:00:53:02 ref 1 used 0/0/0 probes 1 STALE\n'
+            self.assertEqual(power.pc_neighbour(run), 'STALE')
+            sendto.assert_called_once_with(b'', ('10.42.0.1', 9))
             self.output = ''
             self.assertIsNone(power.pc_neighbour(run))
 
