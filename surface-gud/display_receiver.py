@@ -10,6 +10,21 @@ import sys
 import threading
 import time
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import surface_admission
+
+# Import-time, not __main__-gated: `python3 -c 'import display_receiver'` must
+# hit the same admission check as the script entry point. The shared lease is
+# held for the whole process lifetime, so the reboot helper cannot take the
+# exclusive lock while this process presents.
+_lease_ok, _lease_reason = surface_admission.acquire_lease()
+if not _lease_ok:
+    print(json.dumps(surface_admission.refusal(_lease_reason), separators=(',', ':')), flush=True)
+    sys.exit(75)
+
 if __name__ == '__main__' and len(sys.argv) > 1:
     if len(sys.argv) != 3 or sys.argv[1] != '--cursor-channel':
         sys.exit('usage: display_receiver.py [--cursor-channel NAME]')

@@ -55,7 +55,8 @@ exec(compile(sources['display_receiver'], '/home/user/display_receiver.py', 'exe
 def run_sender():
     sys.path.insert(0, str(SOURCE))
     import display_sender
-    names = ('surface_protocol', 'surface_power', 'surface_cursor', 'surface_xv', 'display_receiver')
+    names = ('surface_protocol', 'surface_power', 'surface_cursor', 'surface_xv',
+             'surface_admission', 'display_receiver')
     body = json.dumps({name: (SOURCE / (name + '.py')).read_text() for name in names}).encode()
     bundle = len(body).to_bytes(4, 'big') + body
     real_popen = subprocess.Popen

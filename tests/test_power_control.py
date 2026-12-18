@@ -650,11 +650,15 @@ class ReceiverCleanupBehavior(unittest.TestCase):
             protocol = types.ModuleType('surface_protocol')
             protocol.WIDTH, protocol.HEIGHT, protocol.FPS = 1366, 768, 30
             protocol.read_frame = lambda *args: None
+            admission = types.ModuleType('surface_admission')
+            admission.acquire_lease = lambda: (True, None)
+            admission.refusal = lambda *args, **kwargs: {}
             output = io.StringIO()
             try:
                 with patch.dict(os.environ, XDG_RUNTIME_DIR=directory), patch.dict(sys.modules, {
                         'gi': gi, 'gi.repository': repository, 'surface_xv': xv,
-                        'surface_protocol': protocol, 'surface_power': client_module}):
+                        'surface_protocol': protocol, 'surface_power': client_module,
+                        'surface_admission': admission}):
                     receiver = load_module('tested_display_receiver', ROOT / 'surface-gud/display_receiver.py')
                     with patch('sys.stdout', output):
                         self.assertEqual(receiver.main(), 0)

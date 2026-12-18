@@ -1,0 +1,42 @@
+# Proposal — narrow Surface RT USB access (not installed)
+
+Purpose: replace the distribution-wide `0955` fallback in
+`/usr/lib/udev/rules.d/51-android.rules` (which sets `MODE="0660", GROUP="plugdev"` for every
+NVIDIA USB product, and adds a `uaccess` ACL) with a rule that matches only the two gadget
+identities this project uses, in a dedicated group.
+
+| Identity | Meaning |
+| --- | --- |
+| `0955:7130` | Tegra boot ROM in RCM / APX mode |
+| `0955:701a` | RAM U-Boot gadget (UMS and Fastboot) |
+
+```udev
+# /etc/udev/rules.d/99-surfacectl.rules
+# Surface RT lab: APX and RAM U-Boot only. Dedicated group; no uaccess tag.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0955", ATTR{idProduct}=="7130", MODE="0660", GROUP="surfacectl"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0955", ATTR{idProduct}=="701a", MODE="0660", GROUP="surfacectl"
+```
+
+Installation (owner action, needs `sudo`; nothing here is applied by the agent):
+
+```sh
+sudo groupadd --system surfacectl
+sudo usermod -aG surfacectl vmn          # log out and back in for the group to take effect
+sudo install -m 0644 99-surfacectl.rules /etc/udev/rules.d/99-surfacectl.rules
+sudo udevadm control --reload-rules
+# verify after the next enumerate:
+#   ls -l /dev/bus/usb/*/  and  udevadm info -q property -n /dev/bus/usb/001/00X | grep -E 'ID_VENDOR_ID|GROUP|MODE'
+```
+
+Ordering note: `51-android.rules` runs first (51 < 99) and may add `TAG+="uaccess"`, which grants an
+ACL to the active seat user. The 99 rule wins for `MODE`/`GROUP`, but the ACL can still allow the
+seat user. That is the same user, so it does not widen access beyond this account; if the ACL is
+unwanted it must be removed by editing the distribution file, which this proposal does not do.
+
+Verification limits: the rule has never matched a real APX device (the Surface was off when this was
+written). The expected properties are `ID_VENDOR_ID=0955`, `ID_MODEL_ID=7130`, `GROUP=surfacectl`,
+`MODE=0660`. Record the actual values the first time APX enumerates; udev rules cannot be fully
+proven from `udevadm test` on an absent device.
+
+Rollback: delete `/etc/udev/rules.d/99-surfacectl.rules`, `udevadm control --reload-rules`, and
+optionally `groupdel surfacectl`. The distribution rule remains as the fallback.

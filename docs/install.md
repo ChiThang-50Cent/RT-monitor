@@ -147,7 +147,7 @@ Build the host cursor helper. Then copy the complete receiver to Nura and start 
 sh surface-gud/build-cursor-capture.sh
 scp -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
 	surface-gud/display_receiver.py surface-gud/surface_xv.py surface-gud/surface_protocol.py surface-gud/surface_power.py \
-	surface-gud/surface_cursor.py \
+	surface-gud/surface_cursor.py surface-gud/surface_admission.py \
 	user@10.42.0.2:/home/user/
 install -Dm644 surface-gud/surface-display.service ~/.config/systemd/user/surface-display.service
 systemctl --user daemon-reload

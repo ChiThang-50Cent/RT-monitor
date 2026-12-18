@@ -27,6 +27,18 @@ if grep -qx "DEFAULT $label" "$conf"; then
 	exit 0
 fi
 
+# Serialize the persistent write with reboot admission: the reboot helper
+# holds the exclusive lock, so a write cannot begin after reboot preflight.
+lock=/run/surface-reboot.lock
+[ -e "$lock" ] || die "admission lock $lock is missing"
+exec 9<>"$lock" || die "cannot open $lock"
+flock -n 9 || die "reboot transition or presentation in progress"
+# Re-check under the lock: another writer may have changed DEFAULT meanwhile.
+if grep -qx "DEFAULT $label" "$conf"; then
+	echo "DEFAULT already $label"
+	exit 0
+fi
+
 ro=0
 if awk -v m="$mnt" '$2 == m { split($4, o, ","); exit o[1] == "ro" ? 0 : 1 }' /proc/mounts; then
 	ro=1
