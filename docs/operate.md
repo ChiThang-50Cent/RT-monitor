@@ -12,12 +12,12 @@ SURFACE="-i $HOME/.ssh/surface_omp -o UserKnownHostsFile=$PWD/surface-known-host
 
 For an internal EFI installation that has passed the cold-boot checks in [Install internal EFI](install.md#install-internal-efi), press and release **Power**. Leave the ethernet adapter connected. No APX cable, boot USB, Volume button, or menu selection should be needed.
 
-Internal EFI installation is a candidate until that physical check succeeds. Building a bundle does not install it or prove that the firmware selects it.
+Release `16e87bd88729a4fc5393e3a5` passed this check on 2026-12-19: Power only, about 33 seconds to the display. A new bundle remains a candidate until its own cold boot succeeds. Building a bundle does not install it or prove that the firmware selects it.
 
 The preserved base release and the APX recovery path still use RAM U-Boot:
 
-1. Hold **Power** and **Volume Up** until the Surface enters APX mode.
-2. Connect the Surface's USB port to the PC with the A-to-A cable.
+1. With the Surface fully off, hold **Volume Up**, press **Power** for about 2 seconds, release Power, then release Volume Up about 2 seconds later. The panel stays black in APX mode.
+2. Connect the Surface's USB port to the PC with the A-to-A cable. `lsusb -d 0955:7130` must keep showing the device. If it appears and vanishes after about 5 seconds, power off fully and repeat step 1.
 3. Load U-Boot:
 
 	```sh
@@ -48,6 +48,8 @@ python3 tests/check_ethernet_hotplug.py
 ```
 
 The check verifies that stale state is cleared, `10.42.0.2/24` and the default route `10.42.0.1` are restored, repeated add actions converge idempotently, and management routes remain intact. It simulates event dispatch with dummy netdevices and does not claim hardware PASS or replace physical USB reconnection testing on the Surface.
+
+A loose contact can make the adapter disconnect and reappear several times in a row. After that, the Surface's USB controller can stop detecting the adapter at all, and replugging the cable or the adapter does not help. On the idle screen, tap **Reset USB adapter** twice. In the observed case the adapter reappeared within 2 seconds and the stream resumed within 5 seconds. If it does not recover, use **Restart Surface**.
 
 ## Connect over built-in Wi-Fi
 

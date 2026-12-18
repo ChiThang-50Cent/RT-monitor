@@ -57,7 +57,35 @@ The internal chain uses Windows Boot Manager, the retained BootShim, `surface-bo
 
 `build-internal-efi.py` verifies the retained chain against `nura/coldboot/nv-efi-kernel-probe/manifest.json` before packaging it. Keep those exact source artifacts and their hashes. That manifest records the earlier kernel packaging probe, including its original verification limits. Later physical observations belong in `nura/coldboot/decisions.tsv`, not in the frozen source manifest.
 
-After the owner-run installation, the owner reports that startup reaches the display but takes more than five minutes from the Power press. This is an estimate, not an instrumented duration. Pinned SSH reads `appliance.release=4864cffb6f74e79c22c52c17` and the namespaced EFI payload paths. That confirms the running release, not the duration of each boot stage. The delay has not been attributed to firmware, EFI loading, Linux initialization, or network connection.
+With the shell in the chain, a cold boot took about 169 s from the Power press to the first frame (owner video). Release `16e87bd88729a4fc5393e3a5` is the first one that boots through `surface-boot.efi`. Its Power-only cold boot on 2026-12-19 took about 33 s by the owner's timing. Host anchors from that boot:
+- 02:13:17: the PC saw Ethernet carrier;
+- 02:13:43: pinned SSH answered, at Linux uptime 15.8 s;
+- 02:13:48: the first validated frame ACK arrived.
+
+The fallback path through the embedded shell has not run on hardware.
+
+### Idle-screen recovery
+
+`surface-idle` reads the panel touchscreen directly from evdev. Xorg has no input driver. On the lit idle screen, short still taps operate three buttons. Each button needs a second tap within 5 s:
+- **Restart network** runs `doas surface-net-recover restart-eth0`;
+- **Reset USB adapter** runs `doas surface-net-recover reset-usb`, which rebinds `7d000000.usb` on `tegra-usb`;
+- **Restart Surface** runs `doas /sbin/reboot` with no arguments.
+
+The helper accepts only those two arguments. Touch is ignored while a receiver holds a lease, during shutdown confirmation, and while the screen is manually off.
+
+The screen also lists the USB devices, the `eth0` counters, the PC's ARP state, the Wi-Fi address, and the time since the last picture. The ARP state comes from `ip neigh`. An empty UDP datagram nudges an unconfirmed entry, so the line can lag a newly silent PC by up to about a minute. These diagnostics are not refreshed while a receiver presents.
+
+Rapid repeated USB disconnects have been observed to leave the controller unable to enumerate the adapter again (`docs/agent-history/SF-012/`). Replugging does not recover it; **Reset USB adapter** does.
+
+### Software reboot into APX (source only)
+
+The tree also carries the SF-003 software-APX design. None of it is in an installed release, and none of it has run on hardware:
+- `surface-reboot-rcm`, run through its zero-argument doas rule;
+- the reboot admission lock created by the `surface-lock` service;
+- the receiver lease in `surface_admission.py`, plus the lock in `surface-boot-select`;
+- the `sysfs` override that leaves pstore unmounted.
+
+A release built from this tree includes them, so building one widens the doas policy. That needs owner approval first; see `docs/agent-history/SF-003/`.
 
 ### Shutdown confirmation
 
