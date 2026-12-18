@@ -104,7 +104,7 @@ The idle panel blanks after 60 seconds. An admitted receiver wakes automatic idl
 Below the status line, the idle screen lists diagnostics, refreshed every second:
 - the USB devices it sees (the adapter is `35b5:3500`);
 - the `eth0` link state and packet counters;
-- whether the PC answers ARP at `10.42.0.1`;
+- whether the PC answers ARP at `10.42.0.1` (rechecked continuously; a PC that just stopped answering can still read `answers` for up to about a minute);
 - the Wi-Fi address;
 - how long ago the PC last showed a picture.
 

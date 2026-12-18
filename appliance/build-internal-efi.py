@@ -58,7 +58,7 @@ def build_payloads(work, base, package):
             raise ValueError('extension contains special file: ' + str(path))
         if path.name.startswith('.wh.'):
             raise ValueError('extension whiteouts are not supported')
-    modes = {'etc/doas.conf': 0o400, 'etc/shadow': 0o640, 'etc/ssh/sshd_config': 0o600, 'usr/sbin/surface-boot-select': 0o755, 'usr/sbin/surface-net-recover': 0o755, 'home/user': 0o755, 'home/user/display_receiver.py': 0o755}
+    modes = {'etc/doas.conf': 0o400, 'etc/shadow': 0o640, 'etc/ssh/sshd_config': 0o600, 'usr/sbin/surface-boot-select': 0o755, 'usr/sbin/surface-net-recover': 0o755, 'usr/libexec/surface-idle': 0o755, 'home/user': 0o755, 'home/user/display_receiver.py': 0o755}
     for name, mode in modes.items():
         path = overlay / name
         if path.exists():
