@@ -405,7 +405,26 @@ def interface_address(name):
         return None
 
 
-def network_report(now, last_picture=None, sys_root=Path('/sys'), proc_root=Path('/proc'),
+def pc_neighbour(run=subprocess.run):
+    """Return the kernel's ARP state for the PC after nudging it to revalidate the entry.
+
+    A cached entry stays complete long after the PC stops answering; any datagram to the PC
+    moves a stale entry through probing to REACHABLE or FAILED within about eight seconds.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.sendto(b'', (PC_ADDRESS, 9))
+    except OSError:
+        pass
+    try:
+        fields = run(['ip', '-4', 'neigh', 'show', PC_ADDRESS, 'dev', 'eth0'],
+                     capture_output=True, text=True, timeout=2).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return fields[-1] if fields else None
+
+
+def network_report(now, last_picture=None, sys_root=Path('/sys'), neighbour=pc_neighbour,
                    address=interface_address):
     """Plain diagnostic lines for the idle screen; each source is read independently."""
     net = sys_root / 'class/net/eth0'
@@ -428,14 +447,15 @@ def network_report(now, last_picture=None, sys_root=Path('/sys'), proc_root=Path
         lines.append(f"Ethernet: link {'up' if carrier else 'down'}, received {rx}, sent {tx} packets")
     except (OSError, ValueError):
         lines.append('Ethernet: no eth0 interface' if not net.exists() else 'Ethernet: link down')
-    answer = 'unknown'
-    try:
-        for row in (proc_root / 'net/arp').read_text().splitlines()[1:]:
-            fields = row.split()
-            if len(fields) >= 6 and fields[0] == PC_ADDRESS and fields[5] == 'eth0':
-                answer = 'answers' if int(fields[2], 16) & 2 else 'does not answer'
-    except (OSError, ValueError):
-        pass
+    state = neighbour()
+    if state == 'REACHABLE':
+        answer = 'answers'
+    elif state in ('FAILED', 'INCOMPLETE'):
+        answer = 'does not answer'
+    elif state in ('STALE', 'DELAY', 'PROBE'):
+        answer = 'checking...'
+    else:
+        answer = 'unknown'
     lines.append(f'PC {PC_ADDRESS}: {answer}')
     wifi = address('mlan0')
     lines.append(f'Wi-Fi: {wifi}' if wifi else 'Wi-Fi: no address')

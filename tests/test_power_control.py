@@ -847,23 +847,35 @@ class NetworkReportBehavior(unittest.TestCase):
             'sys/bus/usb/devices/1-1/idVendor': '35b5\n', 'sys/bus/usb/devices/1-1/idProduct': '3500\n',
             'sys/bus/usb/devices/1-1/product': 'SZNX LAN 100M\n',
             'sys/class/net/eth0/carrier': '1\n', 'sys/class/net/eth0/statistics/rx_packets': '12\n',
-            'sys/class/net/eth0/statistics/tx_packets': '34\n',
-            'proc/net/arp': 'IP address HW type Flags HW address Mask Device\n'
-                            '10.42.0.1 0x1 0x2 00:00:5e:00:53:02 * eth0\n'})
-        lines = power.network_report(700.0, 100.0, root / 'sys', root / 'proc', lambda name: '192.168.1.165')
+            'sys/class/net/eth0/statistics/tx_packets': '34\n'})
+        lines = power.network_report(700.0, 100.0, root / 'sys', lambda: 'REACHABLE', lambda name: '192.168.1.165')
         self.assertEqual(lines, ['USB: 35b5:3500 SZNX LAN 100M', 'Ethernet: link up, received 12, sent 34 packets',
                                  'PC 10.42.0.1: answers', 'Wi-Fi: 192.168.1.165',
                                  'Last picture from the PC: 10 min ago'])
 
     def test_missing_adapter_and_silent_pc(self):
         root = self.tree({
-            'sys/bus/usb/devices/usb1/idVendor': '1d6b\n',
-            'proc/net/arp': 'IP address HW type Flags HW address Mask Device\n'
-                            '10.42.0.1 0x1 0x0 00:00:00:00:00:00 * eth0\n'})
-        lines = power.network_report(5.0, None, root / 'sys', root / 'proc', lambda name: None)
+            'sys/bus/usb/devices/usb1/idVendor': '1d6b\n'})
+        lines = power.network_report(5.0, None, root / 'sys', lambda: 'FAILED', lambda name: None)
         self.assertEqual(lines, ['USB: no device found', 'Ethernet: no eth0 interface',
                                  'PC 10.42.0.1: does not answer', 'Wi-Fi: no address',
                                  'No picture from the PC since boot.'])
+
+    def test_stale_arp_entry_is_not_reported_as_answering(self):
+        root = self.tree({})
+        for state, answer in (('STALE', 'checking...'), ('PROBE', 'checking...'), (None, 'unknown')):
+            lines = power.network_report(5.0, None, root / 'sys', lambda: state, lambda name: None)
+            self.assertEqual(lines[2], f'PC 10.42.0.1: {answer}')
+
+    def test_neighbour_state_is_the_last_word_of_ip_neigh(self):
+        def run(command, **kwargs):
+            self.assertEqual(command, ['ip', '-4', 'neigh', 'show', '10.42.0.1', 'dev', 'eth0'])
+            return types.SimpleNamespace(stdout=self.output)
+        with patch.object(power.socket.socket, 'sendto'):
+            self.output = '10.42.0.1 lladdr 00:00:5e:00:53:02 ref 1 used 0/0/0 probes 1 REACHABLE\n'
+            self.assertEqual(power.pc_neighbour(run), 'REACHABLE')
+            self.output = ''
+            self.assertIsNone(power.pc_neighbour(run))
 
 
 class ButtonLayoutBehavior(unittest.TestCase):
