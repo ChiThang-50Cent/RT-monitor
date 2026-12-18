@@ -1,0 +1,19 @@
+# host: hostnetlog transitions (enp5s0 carrier, ping 10.42.0.2 eth, ping 192.168.1.165 wifi)
+02:17:08 car=1 ping=ok wifi=ok
+02:17:37 car=1 ping=FAIL wifi=ok
+02:17:41 car=1 ping=ok wifi=ok
+02:17:43 car=1 ping=FAIL wifi=ok
+02:17:46 car=1 ping=ok wifi=ok
+02:17:50 car=1 ping=FAIL wifi=ok
+02:17:54 car=1 ping=ok wifi=ok
+02:17:55 car=1 ping=FAIL wifi=ok
+02:18:00 car=1 ping=ok wifi=ok
+02:18:04 car=1 ping=FAIL wifi=ok
+02:18:11 car=0 ping=FAIL wifi=ok
+02:18:25 car=1 ping=FAIL wifi=ok
+02:18:40 car=0 ping=FAIL wifi=ok
+02:18:41 car=0 ping=ok wifi=ok
+02:18:42 car=1 ping=ok wifi=ok
+# kernel: enp5s0 Link Down 02:18:09, Up 02:18:23, Down 02:18:38, Up 02:18:41
+# sender: receiver disconnected 02:18:14; first validated ACK after recovery 02:18:43
+# Surface log time mapping: host = uptime + 02:13:27.2 (uptime 15.80 at SSH 02:13:43); +-1 s

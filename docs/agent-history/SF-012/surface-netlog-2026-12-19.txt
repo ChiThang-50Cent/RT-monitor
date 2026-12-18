@@ -1,0 +1,233 @@
+12:16:50 up=212.91 car=1 op=unknown rx=693 tx=282 rxe=0 txe=0 txd=0 irq=162530 usb=[35b5:3500] pc=REACHABLE
+12:16:51 up=213.49 car=1 op=unknown rx=1107 tx=451 rxe=0 txe=0 txd=0 irq=163019 usb=[35b5:3500] pc=REACHABLE
+12:16:51 up=214.07 car=1 op=unknown rx=1541 tx=642 rxe=0 txe=0 txd=0 irq=163524 usb=[35b5:3500] pc=REACHABLE
+12:16:52 up=214.65 car=1 op=unknown rx=1996 tx=790 rxe=0 txe=0 txd=0 irq=164003 usb=[35b5:3500] pc=REACHABLE
+12:16:53 up=215.23 car=1 op=unknown rx=2412 tx=946 rxe=0 txe=0 txd=0 irq=164483 usb=[35b5:3500] pc=REACHABLE
+12:16:53 up=215.80 car=1 op=unknown rx=2759 tx=1094 rxe=0 txe=0 txd=0 irq=164921 usb=[35b5:3500] pc=REACHABLE
+12:16:54 up=216.38 car=1 op=unknown rx=3265 tx=1316 rxe=0 txe=0 txd=0 irq=165483 usb=[35b5:3500] pc=REACHABLE
+12:16:54 up=216.97 car=1 op=unknown rx=3777 tx=1519 rxe=0 txe=0 txd=0 irq=166077 usb=[35b5:3500] pc=REACHABLE
+12:16:55 up=217.55 car=1 op=unknown rx=4101 tx=1645 rxe=0 txe=0 txd=0 irq=166495 usb=[35b5:3500] pc=REACHABLE
+12:16:56 up=218.14 car=1 op=unknown rx=4432 tx=1806 rxe=0 txe=0 txd=0 irq=166911 usb=[35b5:3500] pc=REACHABLE
+12:16:56 up=218.72 car=1 op=unknown rx=4892 tx=1939 rxe=0 txe=0 txd=0 irq=167409 usb=[35b5:3500] pc=REACHABLE
+12:16:57 up=219.30 car=1 op=unknown rx=5334 tx=2106 rxe=0 txe=0 txd=0 irq=167890 usb=[35b5:3500] pc=REACHABLE
+12:16:57 up=219.88 car=1 op=unknown rx=5790 tx=2252 rxe=0 txe=0 txd=0 irq=168386 usb=[35b5:3500] pc=REACHABLE
+12:16:58 up=220.46 car=1 op=unknown rx=6111 tx=2396 rxe=0 txe=0 txd=0 irq=168816 usb=[35b5:3500] pc=REACHABLE
+12:16:58 up=221.04 car=1 op=unknown rx=6549 tx=2568 rxe=0 txe=0 txd=0 irq=169318 usb=[35b5:3500] pc=REACHABLE
+12:16:59 up=221.62 car=1 op=unknown rx=6978 tx=2697 rxe=0 txe=0 txd=0 irq=169778 usb=[35b5:3500] pc=REACHABLE
+12:17:00 up=222.20 car=1 op=unknown rx=7419 tx=2881 rxe=0 txe=0 txd=0 irq=170279 usb=[35b5:3500] pc=REACHABLE
+12:17:00 up=222.78 car=1 op=unknown rx=7810 tx=3022 rxe=0 txe=0 txd=0 irq=170721 usb=[35b5:3500] pc=REACHABLE
+12:17:01 up=223.36 car=1 op=unknown rx=8192 tx=3189 rxe=0 txe=0 txd=0 irq=171192 usb=[35b5:3500] pc=REACHABLE
+12:17:01 up=223.95 car=1 op=unknown rx=8647 tx=3365 rxe=0 txe=0 txd=0 irq=171682 usb=[35b5:3500] pc=REACHABLE
+12:17:02 up=224.53 car=1 op=unknown rx=9082 tx=3522 rxe=0 txe=0 txd=0 irq=172191 usb=[35b5:3500] pc=REACHABLE
+12:17:03 up=225.10 car=1 op=unknown rx=9510 tx=3688 rxe=0 txe=0 txd=0 irq=172679 usb=[35b5:3500] pc=REACHABLE
+12:17:03 up=225.68 car=1 op=unknown rx=9869 tx=3835 rxe=0 txe=0 txd=0 irq=173073 usb=[35b5:3500] pc=REACHABLE
+12:17:04 up=226.26 car=1 op=unknown rx=10324 tx=3995 rxe=0 txe=0 txd=0 irq=173602 usb=[35b5:3500] pc=REACHABLE
+12:17:04 up=226.83 car=1 op=unknown rx=10781 tx=4150 rxe=0 txe=0 txd=0 irq=174125 usb=[35b5:3500] pc=REACHABLE
+12:17:05 up=227.42 car=1 op=unknown rx=11211 tx=4363 rxe=0 txe=0 txd=0 irq=174634 usb=[35b5:3500] pc=REACHABLE
+12:17:05 up=228.00 car=1 op=unknown rx=11595 tx=4522 rxe=0 txe=0 txd=0 irq=175066 usb=[35b5:3500] pc=REACHABLE
+12:17:06 up=228.58 car=1 op=unknown rx=12069 tx=4696 rxe=0 txe=0 txd=0 irq=175590 usb=[35b5:3500] pc=REACHABLE
+12:17:07 up=229.16 car=1 op=unknown rx=12503 tx=4865 rxe=0 txe=0 txd=0 irq=176122 usb=[35b5:3500] pc=REACHABLE
+12:17:07 up=229.73 car=1 op=unknown rx=12945 tx=5051 rxe=0 txe=0 txd=0 irq=176632 usb=[35b5:3500] pc=REACHABLE
+12:17:08 up=230.32 car=1 op=unknown rx=13336 tx=5201 rxe=0 txe=0 txd=0 irq=177091 usb=[35b5:3500] pc=REACHABLE
+12:17:08 up=230.90 car=1 op=unknown rx=13753 tx=5360 rxe=0 txe=0 txd=0 irq=177577 usb=[35b5:3500] pc=REACHABLE
+12:17:09 up=231.47 car=1 op=unknown rx=14102 tx=5478 rxe=0 txe=0 txd=0 irq=177980 usb=[35b5:3500] pc=REACHABLE
+12:17:09 up=232.03 car=1 op=unknown rx=14512 tx=5657 rxe=0 txe=0 txd=0 irq=178468 usb=[35b5:3500] pc=REACHABLE
+12:17:10 up=232.62 car=1 op=unknown rx=14959 tx=5841 rxe=0 txe=0 txd=0 irq=178948 usb=[35b5:3500] pc=REACHABLE
+12:17:11 up=233.19 car=1 op=unknown rx=15342 tx=5960 rxe=0 txe=0 txd=0 irq=179395 usb=[35b5:3500] pc=REACHABLE
+12:17:11 up=233.76 car=1 op=unknown rx=15774 tx=6126 rxe=0 txe=0 txd=0 irq=179904 usb=[35b5:3500] pc=REACHABLE
+12:17:12 up=234.35 car=1 op=unknown rx=16225 tx=6291 rxe=0 txe=0 txd=0 irq=180394 usb=[35b5:3500] pc=REACHABLE
+12:17:12 up=234.93 car=1 op=unknown rx=16659 tx=6463 rxe=0 txe=0 txd=0 irq=180906 usb=[35b5:3500] pc=REACHABLE
+12:17:13 up=235.51 car=1 op=unknown rx=17056 tx=6628 rxe=0 txe=0 txd=0 irq=181345 usb=[35b5:3500] pc=REACHABLE
+12:17:13 up=236.08 car=1 op=unknown rx=17469 tx=6801 rxe=0 txe=0 txd=0 irq=181843 usb=[35b5:3500] pc=REACHABLE
+12:17:14 up=236.66 car=1 op=unknown rx=17902 tx=6934 rxe=0 txe=0 txd=0 irq=182337 usb=[35b5:3500] pc=REACHABLE
+12:17:15 up=237.24 car=1 op=unknown rx=18286 tx=7099 rxe=0 txe=0 txd=0 irq=182782 usb=[35b5:3500] pc=REACHABLE
+12:17:15 up=237.80 car=1 op=unknown rx=18651 tx=7263 rxe=0 txe=0 txd=0 irq=183234 usb=[35b5:3500] pc=REACHABLE
+12:17:16 up=238.39 car=1 op=unknown rx=19110 tx=7477 rxe=0 txe=0 txd=0 irq=183767 usb=[35b5:3500] pc=REACHABLE
+12:17:16 up=238.98 car=1 op=unknown rx=19556 tx=7653 rxe=0 txe=0 txd=0 irq=184275 usb=[35b5:3500] pc=REACHABLE
+12:17:17 up=239.56 car=1 op=unknown rx=19985 tx=7826 rxe=0 txe=0 txd=0 irq=184788 usb=[35b5:3500] pc=REACHABLE
+12:17:18 up=240.15 car=1 op=unknown rx=20371 tx=7950 rxe=0 txe=0 txd=0 irq=185217 usb=[35b5:3500] pc=REACHABLE
+12:17:18 up=240.72 car=1 op=unknown rx=20723 tx=8105 rxe=0 txe=0 txd=0 irq=185672 usb=[35b5:3500] pc=REACHABLE
+12:17:19 up=241.30 car=1 op=unknown rx=21139 tx=8281 rxe=0 txe=0 txd=0 irq=186157 usb=[35b5:3500] pc=REACHABLE
+12:17:19 up=241.88 car=1 op=unknown rx=21574 tx=8455 rxe=0 txe=0 txd=0 irq=186633 usb=[35b5:3500] pc=REACHABLE
+12:17:20 up=242.46 car=1 op=unknown rx=22006 tx=8631 rxe=0 txe=0 txd=0 irq=187148 usb=[35b5:3500] pc=REACHABLE
+12:17:20 up=243.04 car=1 op=unknown rx=22368 tx=8785 rxe=0 txe=0 txd=0 irq=187566 usb=[35b5:3500] pc=REACHABLE
+12:17:21 up=243.62 car=1 op=unknown rx=22820 tx=8950 rxe=0 txe=0 txd=0 irq=188053 usb=[35b5:3500] pc=REACHABLE
+12:17:22 up=244.19 car=1 op=unknown rx=23261 tx=9116 rxe=0 txe=0 txd=0 irq=188556 usb=[35b5:3500] pc=REACHABLE
+12:17:22 up=244.77 car=1 op=unknown rx=23688 tx=9303 rxe=0 txe=0 txd=0 irq=189055 usb=[35b5:3500] pc=REACHABLE
+12:17:23 up=245.35 car=1 op=unknown rx=24060 tx=9457 rxe=0 txe=0 txd=0 irq=189497 usb=[35b5:3500] pc=REACHABLE
+12:17:23 up=245.93 car=1 op=unknown rx=24464 tx=9637 rxe=0 txe=0 txd=0 irq=189971 usb=[35b5:3500] pc=REACHABLE
+12:17:24 up=246.52 car=1 op=unknown rx=24919 tx=9818 rxe=0 txe=0 txd=0 irq=190464 usb=[35b5:3500] pc=REACHABLE
+12:17:24 up=247.08 car=1 op=unknown rx=25353 tx=9999 rxe=0 txe=0 txd=0 irq=190964 usb=[35b5:3500] pc=REACHABLE
+12:17:25 up=247.67 car=1 op=unknown rx=25789 tx=10164 rxe=0 txe=0 txd=0 irq=191464 usb=[35b5:3500] pc=REACHABLE
+12:17:26 up=248.24 car=1 op=unknown rx=26115 tx=10294 rxe=0 txe=0 txd=0 irq=191870 usb=[35b5:3500] pc=REACHABLE
+12:17:26 up=248.82 car=1 op=unknown rx=26613 tx=10522 rxe=0 txe=0 txd=0 irq=192452 usb=[35b5:3500] pc=REACHABLE
+12:17:27 up=249.40 eth0=absent irq=192885 usb=[35b5:3500] pc=
+12:17:27 up=249.94 eth0=absent irq=192892 usb=[] pc=
+12:17:28 up=250.48 eth0=absent irq=192892 usb=[] pc=
+12:17:28 up=251.03 eth0=absent irq=192892 usb=[] pc=
+12:17:29 up=251.58 eth0=absent irq=192892 usb=[] pc=
+12:17:30 up=252.12 eth0=absent irq=192892 usb=[] pc=
+12:17:30 up=252.68 eth0=absent irq=192892 usb=[] pc=
+12:17:31 up=253.22 eth0=absent irq=192893 usb=[] pc=
+12:17:31 up=253.76 car= op=down rx=0 tx=0 rxe=0 txe=0 txd=0 irq=192916 usb=[35b5:3500] pc=
+12:17:32 up=254.32 car=1 op=unknown rx=186 tx=82 rxe=0 txe=0 txd=0 irq=193199 usb=[35b5:3500] pc=REACHABLE
+12:17:32 up=254.92 eth0=absent irq=193366 usb=[] pc=
+12:17:33 up=255.46 eth0=absent irq=193383 usb=[] pc=
+12:17:33 up=256.01 eth0=absent irq=193383 usb=[] pc=
+12:17:34 up=256.55 eth0=absent irq=193383 usb=[] pc=
+12:17:35 up=257.10 eth0=absent irq=193383 usb=[] pc=
+12:17:35 up=257.64 eth0=absent irq=193383 usb=[] pc=
+12:17:36 up=258.20 eth0=absent irq=193384 usb=[] pc=
+12:17:36 up=258.74 car=1 op=unknown rx=0 tx=1 rxe=0 txe=0 txd=0 irq=193412 usb=[35b5:3500] pc=REACHABLE
+12:17:37 up=259.32 car=1 op=unknown rx=47 tx=50 rxe=0 txe=0 txd=0 irq=193534 usb=[35b5:3500] pc=REACHABLE
+12:17:37 up=259.89 car=1 op=unknown rx=73 tx=76 rxe=0 txe=0 txd=0 irq=193592 usb=[35b5:3500] pc=REACHABLE
+12:17:38 up=260.49 car=1 op=unknown rx=74 tx=79 rxe=0 txe=0 txd=0 irq=193602 usb=[35b5:3500] pc=REACHABLE
+12:17:38 up=261.08 car=1 op=unknown rx=272 tx=158 rxe=0 txe=0 txd=0 irq=193842 usb=[35b5:3500] pc=REACHABLE
+12:17:39 up=261.67 car=1 op=unknown rx=671 tx=301 rxe=0 txe=0 txd=0 irq=194306 usb=[35b5:3500] pc=REACHABLE
+12:17:40 up=262.25 eth0=absent irq=194494 usb=[] pc=
+12:17:40 up=262.79 eth0=absent irq=194500 usb=[] pc=
+12:17:41 up=263.34 eth0=absent irq=194500 usb=[] pc=
+12:17:41 up=263.88 eth0=absent irq=194500 usb=[] pc=
+12:17:42 up=264.43 eth0=absent irq=194500 usb=[] pc=
+12:17:42 up=264.98 eth0=absent irq=194500 usb=[] pc=
+12:17:43 up=265.51 car= op=down rx=0 tx=0 rxe=0 txe=0 txd=0 irq=194522 usb=[35b5:3500] pc=
+12:17:43 up=266.08 car=1 op=unknown rx=288 tx=97 rxe=0 txe=0 txd=0 irq=194843 usb=[35b5:3500] pc=REACHABLE
+12:17:44 up=266.66 car=1 op=unknown rx=745 tx=261 rxe=0 txe=0 txd=0 irq=195372 usb=[35b5:3500] pc=REACHABLE
+12:17:45 up=267.23 eth0=absent irq=195721 usb=[] pc=
+12:17:45 up=267.75 eth0=absent irq=195725 usb=[] pc=
+12:17:46 up=268.30 eth0=absent irq=195725 usb=[] pc=
+12:17:46 up=268.84 eth0=absent irq=195725 usb=[] pc=
+12:17:47 up=269.39 eth0=absent irq=195725 usb=[] pc=
+12:17:47 up=269.93 eth0=absent irq=195725 usb=[] pc=
+12:17:48 up=270.47 eth0=absent irq=195726 usb=[] pc=
+12:17:48 up=271.00 eth0=absent irq=195749 usb=[] pc=
+12:17:49 up=271.53 car= op=down rx=0 tx=0 rxe=0 txe=0 txd=0 irq=195771 usb=[35b5:3500] pc=
+12:17:50 up=272.11 eth0=absent irq=195775 usb=[] pc=
+12:17:50 up=272.65 car=1 op=unknown rx=6 tx=5 rxe=0 txe=0 txd=0 irq=195814 usb=[35b5:3500] pc=REACHABLE
+12:17:51 up=273.21 car=1 op=unknown rx=56 tx=56 rxe=0 txe=0 txd=0 irq=195936 usb=[35b5:3500] pc=REACHABLE
+12:17:51 up=273.77 car=1 op=unknown rx=238 tx=136 rxe=0 txe=0 txd=0 irq=196175 usb=[35b5:3500] pc=REACHABLE
+12:17:52 up=274.34 car=1 op=unknown rx=599 tx=286 rxe=0 txe=0 txd=0 irq=196640 usb=[35b5:3500] pc=REACHABLE
+12:17:52 up=274.92 car=1 op=unknown rx=1062 tx=441 rxe=0 txe=0 txd=0 irq=197158 usb=[35b5:3500] pc=REACHABLE
+12:17:53 up=275.48 eth0=absent irq=197598 usb=[35b5:3500] pc=
+12:17:53 up=276.03 eth0=absent irq=197598 usb=[] pc=
+12:17:54 up=276.58 eth0=absent irq=197598 usb=[] pc=
+12:17:55 up=277.14 eth0=absent irq=197598 usb=[] pc=
+12:17:55 up=277.68 eth0=absent irq=197598 usb=[] pc=
+12:17:56 up=278.22 eth0=absent irq=197598 usb=[] pc=
+12:17:56 up=278.77 eth0=absent irq=197598 usb=[] pc=
+12:17:57 up=279.31 car= op=down rx=0 tx=0 rxe=0 txe=0 txd=0 irq=197620 usb=[35b5:3500] pc=
+12:17:57 up=279.88 car=1 op=unknown rx=75 tx=32 rxe=0 txe=0 txd=0 irq=197740 usb=[35b5:3500] pc=REACHABLE
+12:17:58 up=280.46 eth0=absent irq=198055 usb=[] pc=
+12:17:58 up=280.99 car= op=down rx=0 tx=0 rxe=0 txe=0 txd=0 irq=198077 usb=[35b5:3500] pc=
+12:17:59 up=281.58 eth0=absent irq=198098 usb=[] pc=
+12:18:00 up=282.12 eth0=absent irq=198103 usb=[] pc=
+12:18:00 up=282.65 eth0=absent irq=198106 usb=[] pc=
+12:18:01 up=283.19 eth0=absent irq=198106 usb=[] pc=
+12:18:01 up=283.74 eth0=absent irq=198106 usb=[] pc=
+12:18:02 up=284.28 eth0=absent irq=198106 usb=[] pc=
+12:18:02 up=284.82 eth0=absent irq=198106 usb=[] pc=
+12:18:03 up=285.37 eth0=absent irq=198106 usb=[] pc=
+12:18:03 up=285.91 eth0=absent irq=198106 usb=[] pc=
+12:18:04 up=286.45 eth0=absent irq=198106 usb=[] pc=
+12:18:04 up=286.99 eth0=absent irq=198106 usb=[] pc=
+12:18:05 up=287.53 eth0=absent irq=198106 usb=[] pc=
+12:18:05 up=288.08 eth0=absent irq=198106 usb=[] pc=
+12:18:06 up=288.62 eth0=absent irq=198106 usb=[] pc=
+12:18:07 up=289.17 eth0=absent irq=198106 usb=[] pc=
+12:18:07 up=289.71 eth0=absent irq=198106 usb=[] pc=
+12:18:08 up=290.26 eth0=absent irq=198106 usb=[] pc=
+12:18:08 up=290.79 eth0=absent irq=198106 usb=[] pc=
+12:18:09 up=291.33 eth0=absent irq=198106 usb=[] pc=
+12:18:09 up=291.86 eth0=absent irq=198106 usb=[] pc=
+12:18:10 up=292.41 eth0=absent irq=198106 usb=[] pc=
+12:18:10 up=292.95 eth0=absent irq=198106 usb=[] pc=
+12:18:11 up=293.50 eth0=absent irq=198106 usb=[] pc=
+12:18:11 up=294.04 eth0=absent irq=198106 usb=[] pc=
+12:18:12 up=294.59 eth0=absent irq=198108 usb=[] pc=
+12:18:13 up=295.14 eth0=absent irq=198222 usb=[] pc=
+12:18:13 up=295.67 eth0=absent irq=198288 usb=[] pc=
+12:18:14 up=296.20 eth0=absent irq=198288 usb=[] pc=
+12:18:14 up=296.75 eth0=absent irq=198288 usb=[] pc=
+12:18:15 up=297.29 eth0=absent irq=198288 usb=[] pc=
+12:18:15 up=297.83 eth0=absent irq=198288 usb=[] pc=
+12:18:16 up=298.37 eth0=absent irq=198288 usb=[] pc=
+12:18:16 up=298.91 eth0=absent irq=198288 usb=[] pc=
+12:18:17 up=299.46 eth0=absent irq=198288 usb=[] pc=
+12:18:17 up=300.01 eth0=absent irq=198288 usb=[] pc=
+12:18:18 up=300.57 eth0=absent irq=198290 usb=[] pc=
+12:18:19 up=301.11 eth0=absent irq=198290 usb=[] pc=
+12:18:19 up=301.65 eth0=absent irq=198290 usb=[] pc=
+12:18:20 up=302.21 eth0=absent irq=198290 usb=[] pc=
+12:18:20 up=302.75 eth0=absent irq=198290 usb=[] pc=
+12:18:21 up=303.30 eth0=absent irq=198290 usb=[] pc=
+12:18:21 up=303.84 eth0=absent irq=198290 usb=[] pc=
+12:18:22 up=304.39 eth0=absent irq=198393 usb=[] pc=
+12:18:22 up=304.93 eth0=absent irq=198397 usb=[] pc=
+12:18:23 up=305.48 eth0=absent irq=198397 usb=[] pc=
+12:18:23 up=306.04 eth0=absent irq=198500 usb=[] pc=
+12:18:24 up=306.60 eth0=absent irq=198500 usb=[] pc=
+12:18:25 up=307.14 eth0=absent irq=198500 usb=[] pc=
+12:18:25 up=307.70 eth0=absent irq=198500 usb=[] pc=
+12:18:26 up=308.24 eth0=absent irq=198500 usb=[] pc=
+12:18:26 up=308.78 eth0=absent irq=198500 usb=[] pc=
+12:18:27 up=309.33 eth0=absent irq=198500 usb=[] pc=
+12:18:27 up=309.88 eth0=absent irq=198500 usb=[] pc=
+12:18:28 up=310.43 eth0=absent irq=198500 usb=[] pc=
+12:18:28 up=310.97 eth0=absent irq=198502 usb=[] pc=
+12:18:29 up=311.52 eth0=absent irq= usb=[] pc=
+12:18:29 up=312.07 eth0=absent irq= usb=[] pc=
+12:18:30 up=312.61 eth0=absent irq=198508 usb=[] pc=
+12:18:31 up=313.16 car=0 op=down rx=0 tx=0 rxe=0 txe=0 txd=0 irq=198532 usb=[35b5:3500] pc=
+12:18:31 up=313.74 car=0 op=down rx=0 tx=0 rxe=0 txe=0 txd=2 irq=198534 usb=[35b5:3500] pc=INCOMPLETE
+12:18:32 up=314.32 car=1 op=up rx=13 tx=13 rxe=0 txe=0 txd=3 irq=198569 usb=[35b5:3500] pc=DELAY
+12:18:32 up=314.87 car=1 op=up rx=24 tx=30 rxe=0 txe=0 txd=3 irq=198608 usb=[35b5:3500] pc=DELAY
+12:18:33 up=315.42 car=1 op=up rx=24 tx=31 rxe=0 txe=0 txd=3 irq=198613 usb=[35b5:3500] pc=DELAY
+12:18:33 up=315.97 car=1 op=up rx=130 tx=91 rxe=0 txe=0 txd=3 irq=198787 usb=[35b5:3500] pc=DELAY
+12:18:34 up=316.55 car=1 op=up rx=546 tx=277 rxe=0 txe=0 txd=3 irq=199276 usb=[35b5:3500] pc=DELAY
+12:18:35 up=317.14 car=1 op=up rx=1015 tx=509 rxe=0 txe=0 txd=3 irq=199801 usb=[35b5:3500] pc=DELAY
+12:18:35 up=317.72 car=1 op=up rx=1438 tx=623 rxe=0 txe=0 txd=3 irq=200304 usb=[35b5:3500] pc=DELAY
+12:18:36 up=318.30 car=1 op=up rx=1858 tx=798 rxe=0 txe=0 txd=3 irq=200787 usb=[35b5:3500] pc=DELAY
+12:18:36 up=318.87 car=1 op=up rx=2253 tx=948 rxe=0 txe=0 txd=3 irq=201230 usb=[35b5:3500] pc=DELAY
+12:18:37 up=319.45 car=1 op=up rx=2711 tx=1109 rxe=0 txe=0 txd=3 irq=201733 usb=[35b5:3500] pc=REACHABLE
+12:18:37 up=320.03 car=1 op=up rx=3088 tx=1231 rxe=0 txe=0 txd=3 irq=202184 usb=[35b5:3500] pc=REACHABLE
+12:18:38 up=320.60 car=1 op=up rx=3538 tx=1422 rxe=0 txe=0 txd=3 irq=202659 usb=[35b5:3500] pc=REACHABLE
+12:18:39 up=321.19 car=1 op=up rx=3955 tx=1597 rxe=0 txe=0 txd=3 irq=203164 usb=[35b5:3500] pc=REACHABLE
+12:18:39 up=321.78 car=1 op=up rx=4439 tx=1795 rxe=0 txe=0 txd=3 irq=203685 usb=[35b5:3500] pc=REACHABLE
+12:18:40 up=322.36 car=1 op=up rx=4869 tx=1990 rxe=0 txe=0 txd=3 irq=204198 usb=[35b5:3500] pc=REACHABLE
+12:18:40 up=322.95 car=1 op=up rx=5287 tx=2128 rxe=0 txe=0 txd=3 irq=204667 usb=[35b5:3500] pc=REACHABLE
+12:18:41 up=323.52 car=1 op=up rx=5682 tx=2284 rxe=0 txe=0 txd=3 irq=205113 usb=[35b5:3500] pc=REACHABLE
+12:18:42 up=324.11 car=1 op=up rx=6121 tx=2458 rxe=0 txe=0 txd=3 irq=205593 usb=[35b5:3500] pc=REACHABLE
+12:18:42 up=324.68 car=1 op=up rx=6544 tx=2642 rxe=0 txe=0 txd=3 irq=206115 usb=[35b5:3500] pc=REACHABLE
+12:18:43 up=325.27 car=1 op=up rx=6945 tx=2798 rxe=0 txe=0 txd=3 irq=206575 usb=[35b5:3500] pc=REACHABLE
+12:18:43 up=325.85 car=1 op=up rx=7415 tx=2972 rxe=0 txe=0 txd=3 irq=207074 usb=[35b5:3500] pc=REACHABLE
+12:18:44 up=326.44 car=1 op=up rx=7795 tx=3124 rxe=0 txe=0 txd=3 irq=207534 usb=[35b5:3500] pc=REACHABLE
+12:18:44 up=327.02 car=1 op=up rx=8278 tx=3306 rxe=0 txe=0 txd=3 irq=208086 usb=[35b5:3500] pc=REACHABLE
+12:18:45 up=327.60 car=1 op=up rx=8772 tx=3534 rxe=0 txe=0 txd=3 irq=208654 usb=[35b5:3500] pc=REACHABLE
+12:18:46 up=328.19 car=1 op=up rx=9231 tx=3710 rxe=0 txe=0 txd=3 irq=209179 usb=[35b5:3500] pc=REACHABLE
+12:18:46 up=328.77 car=1 op=up rx=9628 tx=3885 rxe=0 txe=0 txd=3 irq=209630 usb=[35b5:3500] pc=REACHABLE
+12:18:47 up=329.34 car=1 op=up rx=10072 tx=4027 rxe=0 txe=0 txd=3 irq=210112 usb=[35b5:3500] pc=REACHABLE
+12:18:47 up=329.92 car=1 op=up rx=10465 tx=4178 rxe=0 txe=0 txd=3 irq=210607 usb=[35b5:3500] pc=REACHABLE
+12:18:48 up=330.50 car=1 op=up rx=10913 tx=4352 rxe=0 txe=0 txd=3 irq=211071 usb=[35b5:3500] pc=REACHABLE
+12:18:48 up=331.08 car=1 op=up rx=11297 tx=4505 rxe=0 txe=0 txd=3 irq=211540 usb=[35b5:3500] pc=REACHABLE
+12:18:49 up=331.67 car=1 op=up rx=11714 tx=4669 rxe=0 txe=0 txd=3 irq=211972 usb=[35b5:3500] pc=REACHABLE
+12:18:50 up=332.25 car=1 op=up rx=12102 tx=4840 rxe=0 txe=0 txd=3 irq=212421 usb=[35b5:3500] pc=REACHABLE
+12:18:50 up=332.82 car=1 op=up rx=12481 tx=4967 rxe=0 txe=0 txd=3 irq=212850 usb=[35b5:3500] pc=REACHABLE
+12:18:51 up=333.40 car=1 op=up rx=12870 tx=5144 rxe=0 txe=0 txd=3 irq=213318 usb=[35b5:3500] pc=REACHABLE
+12:18:51 up=333.98 car=1 op=up rx=13290 tx=5330 rxe=0 txe=0 txd=3 irq=213786 usb=[35b5:3500] pc=REACHABLE
+12:18:52 up=334.57 car=1 op=up rx=13718 tx=5495 rxe=0 txe=0 txd=3 irq=214284 usb=[35b5:3500] pc=REACHABLE
+12:18:53 up=335.14 car=1 op=up rx=14128 tx=5636 rxe=0 txe=0 txd=3 irq=214731 usb=[35b5:3500] pc=REACHABLE
+12:18:53 up=335.71 car=1 op=up rx=14530 tx=5757 rxe=0 txe=0 txd=3 irq=215213 usb=[35b5:3500] pc=REACHABLE
+12:18:54 up=336.29 car=1 op=up rx=14888 tx=5861 rxe=0 txe=0 txd=3 irq=215640 usb=[35b5:3500] pc=REACHABLE
+12:18:54 up=336.87 car=1 op=up rx=15272 tx=6030 rxe=0 txe=0 txd=3 irq=216051 usb=[35b5:3500] pc=REACHABLE
+12:18:55 up=337.45 car=1 op=up rx=15697 tx=6217 rxe=0 txe=0 txd=3 irq=216550 usb=[35b5:3500] pc=REACHABLE
+12:18:55 up=338.02 car=1 op=up rx=16060 tx=6384 rxe=0 txe=0 txd=3 irq=217003 usb=[35b5:3500] pc=REACHABLE
+12:18:56 up=338.61 car=1 op=up rx=16518 tx=6616 rxe=0 txe=0 txd=3 irq=217561 usb=[35b5:3500] pc=REACHABLE
+12:18:57 up=339.21 car=1 op=up rx=16957 tx=6787 rxe=0 txe=0 txd=3 irq=218017 usb=[35b5:3500] pc=REACHABLE
+12:18:57 up=339.78 car=1 op=up rx=17383 tx=6973 rxe=0 txe=0 txd=3 irq=218533 usb=[35b5:3500] pc=REACHABLE
+12:18:58 up=340.36 car=1 op=up rx=17801 tx=7106 rxe=0 txe=0 txd=3 irq=219021 usb=[35b5:3500] pc=REACHABLE
+12:18:58 up=340.94 car=1 op=up rx=18227 tx=7232 rxe=0 txe=0 txd=3 irq=219489 usb=[35b5:3500] pc=REACHABLE
+12:18:59 up=341.52 car=1 op=up rx=18625 tx=7371 rxe=0 txe=0 txd=3 irq=219979 usb=[35b5:3500] pc=REACHABLE
+12:19:00 up=342.10 car=1 op=up rx=19051 tx=7553 rxe=0 txe=0 txd=3 irq=220452 usb=[35b5:3500] pc=REACHABLE
+12:19:00 up=342.68 car=1 op=up rx=19488 tx=7721 rxe=0 txe=0 txd=3 irq=220939 usb=[35b5:3500] pc=REACHABLE
+12:19:01 up=343.27 car=1 op=up rx=19928 tx=7902 rxe=0 txe=0 txd=3 irq=221421 usb=[35b5:3500] pc=REACHABLE
+12:19:01 up=343.85 car=1 op=up rx=20344 tx=8050 rxe=0 txe=0 txd=3 irq=221892 usb=[35b5:3500] pc=REACHABLE
