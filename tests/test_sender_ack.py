@@ -28,7 +28,7 @@ class SenderAckTests(unittest.TestCase):
         self.sender = module
 
     def test_first_validated_ack_logged_once_per_connection(self):
-        connection = self.sender.Connection(None, [], threading.Event(), None)
+        connection = self.sender.Connection([], threading.Event(), None)
         read_fd, write_fd = os.pipe()
         reader = os.fdopen(read_fd, 'rb', buffering=0)
 

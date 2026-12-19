@@ -54,7 +54,12 @@ encode video or copy decoded Surface pixels.
   An empty queue delays the next frame by one vblank. Measured on YouTube
   content: 94% of frame intervals exactly 2 vblanks versus 67% when presenting
   immediately; fresh capture→ACK p50/p95 88/101 ms versus 71/87 ms.
-- The capture/Mutter monitor stays alive across receiver reconnects. Each
+- The Mutter monitor exists only while a receiver can show it. The sender
+  probes the Surface's SSH port every 2 s and creates the monitor after the
+  first receiver reports ready. After a receiver connection ends, the monitor
+  and its capture stay for 15 s so a brief cable or adapter loss keeps the
+  window layout; after that the monitor is removed and GNOME moves its windows
+  to the remaining displays. Each
   connection gets a fresh encoder and starts at sequence zero, with fresh
   codec dependencies. Both endpoints run continuously, not for a finite trial.
   The host frame pump also supplies idle reconnects from the last captured image.

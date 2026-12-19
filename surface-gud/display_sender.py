@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Keep a native Mutter virtual monitor alive and stream accelerated H264 over SSH."""
+"""Add a native Mutter virtual monitor while the Surface answers and stream accelerated H264 over SSH."""
 import argparse
 from collections import deque
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import select
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -29,6 +30,10 @@ ROOT = "/org/gnome/Mutter/ScreenCast"
 TIMEOUT = 10
 # The receiver holds one decoded frame of slack before vblank-paced presentation.
 CREDITS = 3
+# Seconds between reachability probes while no receiver is connected.
+PROBE_INTERVAL = 2
+# A virtual monitor outlives a lost receiver this long, so cable glitches keep window layout.
+GRACE = 15
 
 
 def log(text):
@@ -117,14 +122,124 @@ class CursorSender:
             self.process.stdout.close()
 
 
+class VirtualDisplay:
+    """One Mutter virtual monitor with its PipeWire capture and cursor subscriber."""
+
+    def __init__(self, bus, failed):
+        self.bus = bus
+        self.session = None
+        self.subscriptions = []
+        self.pipeline = None
+        self.cursor = None
+        self.health = None
+        self.closing = False
+        try:
+            self._open(failed)
+        except Exception:
+            self.close()
+            raise
+
+    def call(self, path, interface, method, parameters=None, result=None):
+        return self.bus.call_sync(DEST, path, interface, method, parameters,
+                                  GLib.VariantType.new(result) if result else None,
+                                  Gio.DBusCallFlags.NONE, 10000, None)
+
+    def _open(self, failed):
+        # Callbacks run on the main loop while close() may run on the relay thread.
+        def report(error):
+            if not self.closing:
+                failed(error)
+
+        def closed(*unused):
+            report("Mutter closed the virtual display session")
+
+        nodes = []
+        added_event = threading.Event()
+
+        def added(connection, sender, path, interface, name, parameters):
+            nodes.append(parameters.unpack()[0])
+            added_event.set()
+
+        def message(gst_bus, msg):
+            if msg.type == Gst.MessageType.ERROR:
+                error, debug = msg.parse_error()
+                report(f"capture error: {error}: {debug}")
+            elif msg.type == Gst.MessageType.EOS:
+                report("capture reached EOF")
+
+        def cursor_health():
+            try:
+                cursor.check()
+            except Exception as error:
+                self.health = None
+                report(f"cursor capture: {error}")
+                return False
+            return True
+
+        self.session, = self.call(ROOT, DEST, "CreateSession",
+                                  GLib.Variant("(a{sv})", ({},)), "(o)").unpack()
+        self.subscriptions.append(self.bus.signal_subscribe(
+            DEST, DEST + ".Session", "Closed", self.session, None,
+            Gio.DBusSignalFlags.NONE, closed))
+        properties = {"cursor-mode": GLib.Variant("u", 2), "is-platform": GLib.Variant("b", True)}
+        stream, = self.call(self.session, DEST + ".Session", "RecordVirtual",
+                            GLib.Variant("(a{sv})", (properties,)), "(o)").unpack()
+        self.subscriptions.append(self.bus.signal_subscribe(
+            DEST, DEST + ".Stream", "PipeWireStreamAdded", stream, None,
+            Gio.DBusSignalFlags.NONE, added))
+        self.call(self.session, DEST + ".Session", "Start")
+        if not added_event.wait(TIMEOUT):
+            raise RuntimeError("Mutter did not provide a PipeWire node")
+        node = nodes[0]
+        self.cursor = cursor = CursorCapture(node)
+        self.health = GLib.timeout_add(200, cursor_health)
+        self.pipeline = Gst.parse_launch(
+            f"pipewiresrc path={node} use-bufferpool=false do-timestamp=true "
+            f"! video/x-raw,width={WIDTH},height={HEIGHT} "
+            "! videoconvert ! video/x-raw,format=NV12 "
+            "! appsink name=latest max-buffers=1 drop=true enable-last-sample=true "
+            "sync=false wait-on-eos=false")
+        self.pipeline.use_clock(Gst.SystemClock.obtain())
+        gst_bus = self.pipeline.get_bus()
+        gst_bus.add_signal_watch()
+        gst_bus.connect("message", message)
+        if self.pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("capture failed to enter PLAYING")
+        log(f"virtual display: node={node}, {WIDTH}x{HEIGHT}, {FPS} fps cap, H264 CAVLC, captured cursor")
+
+    def close(self):
+        self.closing = True
+        if self.health is not None:
+            GLib.source_remove(self.health)
+            self.health = None
+        if self.pipeline is not None:
+            self.pipeline.set_state(Gst.State.NULL)
+            self.pipeline.get_bus().remove_signal_watch()
+            self.pipeline = None
+        if self.cursor is not None:
+            self.cursor.close()
+            self.cursor = None
+        # Our own Stop also emits Closed; it is not a failure.
+        for subscription in self.subscriptions:
+            self.bus.signal_unsubscribe(subscription)
+        self.subscriptions.clear()
+        if self.session is not None:
+            try:
+                self.call(self.session, DEST + ".Session", "Stop")
+            except GLib.Error as error:
+                log(f"Mutter session stop: {error}")
+            self.session = None
+
+
 class Connection:
     """Three admission credits cover raw input, NVENC, transport and visible ACK."""
 
-    def __init__(self, capture, command, stopping, cursor_capture):
-        self.capture = capture
+    def __init__(self, command, stopping, open_display):
         self.command = command
         self.stopping = stopping
-        self.cursor_capture = cursor_capture
+        self.open_display = open_display
+        self.capture = None
+        self.cursor_capture = None
         self.cursor_sender = None
         self.cursor_socket = None
         self.cv = threading.Condition()
@@ -148,7 +263,8 @@ class Connection:
             self.cv.notify_all()
 
     def check(self):
-        self.cursor_capture.check()
+        if self.cursor_capture is not None:
+            self.cursor_capture.check()
         if self.error is not None:
             raise OSError(self.error)
         if self.stopping.is_set() or self.done.is_set():
@@ -339,6 +455,8 @@ class Connection:
                 while not self.ready:
                     self.check()
                     self.cv.wait(0.2)
+            # The monitor appears only once a receiver is ready to show it.
+            self.capture, self.cursor_capture = self.open_display()
             self.cursor_sender = CursorSender(self, self.cursor_capture, self.cursor_socket)
             self.cursor_sender.start()
             self.encoder = Gst.parse_launch(
@@ -428,45 +546,19 @@ def main():
     loop = GLib.MainLoop()
     stopping = threading.Event()
     status = 0
-    node = None
-    pipeline = None
-    worker = None
-    subscriptions = []
-    session = None
-    cursor_capture = None
-
-    def call(path, interface, method, parameters=None, result=None):
-        return bus.call_sync(DEST, path, interface, method, parameters,
-                             GLib.VariantType.new(result) if result else None,
-                             Gio.DBusCallFlags.NONE, 10000, None)
+    host = args.target.rpartition("@")[2]
 
     def stop():
         stopping.set()
         loop.quit()
         return False
 
-    def closed(*unused):
+    def failed(error):
         nonlocal status
+        log(f"display sender: {error}")
         if not stopping.is_set():
             status = 1
         stop()
-
-    def added(connection, sender, path, interface, name, parameters):
-        nonlocal node
-        node, = parameters.unpack()
-        loop.quit()
-
-    def message(gst_bus, msg):
-        nonlocal status
-        if msg.type == Gst.MessageType.ERROR:
-            error, debug = msg.parse_error()
-            log(f"capture error: {error}: {debug}")
-            status = 1
-            stop()
-        elif msg.type == Gst.MessageType.EOS:
-            log("capture reached EOF")
-            status = 1
-            stop()
 
     ssh = ["ssh", "-T", "-i", str(args.key), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
@@ -475,87 +567,55 @@ def main():
            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus GST_REGISTRY_UPDATE=no "
            "exec /usr/bin/python3 /home/user/display_receiver.py"]
 
+    def reachable():
+        try:
+            socket.create_connection((host, 22), timeout=1).close()
+        except OSError:
+            return False
+        return True
+
     def relay():
-        while not stopping.is_set():
-            try:
-                Connection(pipeline, ssh, stopping, cursor_capture).run()
-            except Exception as error:
-                if not stopping.is_set():
-                    log(f"receiver disconnected: {error}")
-            stopping.wait(3)
+        display = None
+        # When the last receiver that showed the display went away.
+        lost = None
+
+        def open_display():
+            nonlocal display, lost
+            if display is None:
+                display = VirtualDisplay(bus, failed)
+            lost = None
+            return display.pipeline, display.cursor
+
+        try:
+            while not stopping.is_set():
+                if display is not None and lost is not None and time.monotonic() - lost > GRACE:
+                    log(f"receiver absent for {GRACE} s; removing virtual display")
+                    display.close()
+                    display = lost = None
+                if reachable():
+                    try:
+                        Connection(ssh, stopping, open_display).run()
+                    except Exception as error:
+                        if not stopping.is_set():
+                            log(f"receiver disconnected: {error}")
+                    if display is not None and lost is None:
+                        lost = time.monotonic()
+                stopping.wait(PROBE_INTERVAL)
+        except Exception as error:
+            GLib.idle_add(failed, f"relay: {error}")
+        finally:
+            if display is not None:
+                display.close()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, stop)
+    worker = threading.Thread(target=relay, name="receiver-reconnect")
+    worker.start()
     try:
-        session, = call(ROOT, DEST, "CreateSession", GLib.Variant("(a{sv})", ({},)), "(o)").unpack()
-        subscriptions.append(bus.signal_subscribe(DEST, DEST + ".Session", "Closed", session,
-                                                  None, Gio.DBusSignalFlags.NONE, closed))
-        properties = {"cursor-mode": GLib.Variant("u", 2), "is-platform": GLib.Variant("b", True)}
-        stream, = call(session, DEST + ".Session", "RecordVirtual",
-                       GLib.Variant("(a{sv})", (properties,)), "(o)").unpack()
-        subscription = bus.signal_subscribe(DEST, DEST + ".Stream", "PipeWireStreamAdded", stream,
-                                            None, Gio.DBusSignalFlags.NONE, added)
-        subscriptions.append(subscription)
-        timer = GLib.timeout_add_seconds(10, lambda: (loop.quit(), False)[1])
-        call(session, DEST + ".Session", "Start")
         loop.run()
-        if node is not None:
-            GLib.source_remove(timer)
-        bus.signal_unsubscribe(subscription)
-        subscriptions.remove(subscription)
-        if stopping.is_set():
-            return status
-        if node is None:
-            raise RuntimeError("Mutter did not provide a PipeWire node")
-        cursor_capture = CursorCapture(node)
-
-        def cursor_health():
-            nonlocal status
-            try:
-                cursor_capture.check()
-            except Exception as error:
-                log(f"cursor capture: {error}")
-                status = 1
-                stop()
-                return False
-            return True
-
-        GLib.timeout_add(200, cursor_health)
-        pipeline = Gst.parse_launch(
-            f"pipewiresrc path={node} use-bufferpool=false do-timestamp=true "
-            f"! video/x-raw,width={WIDTH},height={HEIGHT} "
-            "! videoconvert ! video/x-raw,format=NV12 "
-            "! appsink name=latest max-buffers=1 drop=true enable-last-sample=true "
-            "sync=false wait-on-eos=false")
-        pipeline.use_clock(Gst.SystemClock.obtain())
-        gst_bus = pipeline.get_bus()
-        gst_bus.add_signal_watch()
-        gst_bus.connect("message", message)
-        if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
-            raise RuntimeError("capture failed to enter PLAYING")
-        worker = threading.Thread(target=relay, name="receiver-reconnect")
-        worker.start()
-        log(f"virtual display: node={node}, {WIDTH}x{HEIGHT}, {FPS} fps cap, H264 CAVLC, captured cursor")
-        loop.run()
-    except Exception as error:
-        log(f"display sender: {error}")
-        status = 1
     finally:
         stopping.set()
-        if worker is not None:
-            worker.join()
-        if pipeline is not None:
-            pipeline.set_state(Gst.State.NULL)
-            pipeline.get_bus().remove_signal_watch()
-        if cursor_capture is not None:
-            cursor_capture.close()
-        for subscription in subscriptions:
-            bus.signal_unsubscribe(subscription)
-        if session is not None:
-            try:
-                call(session, DEST + ".Session", "Stop")
-            except GLib.Error as error:
-                log(f"Mutter session stop: {error}")
+        worker.join()
     return status
 
 

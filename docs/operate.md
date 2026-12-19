@@ -29,7 +29,7 @@ The preserved base release and the APX recovery path still use RAM U-Boot:
 4. In the boot menu, select **boot Linux from internal storage**. Use the volume buttons to move and the power button to select.
 5. Unplug the A-to-A cable and plug in the USB ethernet adapter.
 
-The PC service `surface-display.service` connects once the network is up.
+The PC service `surface-display.service` connects once the network is up. GNOME shows the Surface monitor only while the Surface is connected: the monitor appears when the receiver starts. If the connection is lost, the monitor is removed after about 15 s.
 
 ## Reconnect USB Ethernet
 
