@@ -1,0 +1,23 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y git build-essential pkg-config procps python3 python3-gi \
+            gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base libpipewire-0.3-dev libspa-0.2-dev
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests
+      - run: sh surface-gud/build-cursor-capture.sh /tmp/surface-cursor-capture
+      - name: receiver copies are identical
+        run: for f in appliance/overlay/home/user/*.py; do cmp "$f" "surface-gud/${f##*/}" || exit 1; done
