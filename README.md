@@ -57,3 +57,16 @@ Git ignores `nura/` (postmarketOS images and device backups), `u-boot/`, `tegra3
 - [Appliance design](appliance/DESIGN.md) explains why the appliance OS is built this way.
 - [Decision log](appliance/decisions.tsv) records each build and test step with its evidence.
 - [Display stream details](surface-gud/README.md) describes the sender and receiver protocol.
+
+## License
+
+Copyright (C) 2026 Thang Nguyen Chi. RT-monitor is licensed under the [GNU General Public License, version 2 only](LICENSE) (`GPL-2.0-only`), except for these files:
+
+| File | License |
+| --- | --- |
+| `appliance/overlay/etc/init.d/sysfs` | Modified from OpenRC, [BSD 2-Clause](LICENSES/OpenRC-BSD-2-Clause.txt) |
+| `bootloader/u-boot-bootmenu.patch` | The license of the U-Boot file it changes |
+| `tegra-vde-cache-sync/tegra-vde-cache-sync.patch`, `surface-kernel.config` | The Linux kernel's license, GPL-2.0 |
+| `bootloader/surface-rt.bct` | Boot configuration data captured from the device. Not this project's work, and no license is granted for it. |
+
+The build scripts download other software, such as Alpine packages and Wi-Fi firmware, under its own licenses.
