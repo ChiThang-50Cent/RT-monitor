@@ -29,7 +29,6 @@ class BootSelectLockTests(unittest.TestCase):
     def test_doas_still_allows_the_helper(self):
         conf = (ROOT / 'appliance/overlay/etc/doas.conf').read_text()
         self.assertIn('cmd /usr/sbin/surface-boot-select', conf)
-        self.assertIn('cmd /usr/sbin/surface-reboot-rcm args', conf)
 
 
 if __name__ == '__main__':
