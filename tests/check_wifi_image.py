@@ -118,17 +118,19 @@ def check_inside(args):
                 require(re.search(rb'^\s*psk\s*=', path.read_bytes(), re.M) is None, 'image contains a configured PSK')
         notice = root / 'usr/share/licenses/surface-wifi/LICENCE.NXP'
         require(payload.digest(notice) == payload.LICENSE_SHA, 'firmware license absent or changed')
-        packages = payload.read_lock(REPO / 'appliance/packages.lock')
+        lock, apks = ((payload.FROZEN_LOCK, payload.FROZEN_APKS) if args.bundle else
+                      (REPO / 'appliance/packages.lock', payload.APKS))
+        packages = payload.read_lock(lock)
         actual_packages = {name: record[0] for name, record in payload.installed(root).items()}
         if args.bundle:
-            require(manifest['identity']['packages_lock_sha256'] == payload.digest(REPO / 'appliance/packages.lock'), 'bundle uses a different package lock')
+            require(manifest['identity']['packages_lock_sha256'] == payload.digest(lock), 'bundle uses a different package lock')
             for package in inventory['packages']:
                 locked = packages[package['name']]
                 require(package == vars(locked), 'package inventory differs from reviewed lock')
                 require(package['name'] not in actual_packages, 'extension replaces a base package')
                 actual_packages[package['name']] = package['version']
         require(actual_packages == {name: package.version for name, package in packages.items()}, 'image package closure differs from lock')
-        firmware_apk = Path('/cache/apks') / packages['linux-firmware-mrvl'].filename
+        firmware_apk = Path('/cache') / apks / packages['linux-firmware-mrvl'].filename
         require(payload.digest(firmware_apk) == packages['linux-firmware-mrvl'].sha256, 'firmware APK checksum mismatch')
         original = work / 'firmware-apk'
         original.mkdir()

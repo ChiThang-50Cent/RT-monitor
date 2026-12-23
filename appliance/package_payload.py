@@ -15,8 +15,16 @@ import tempfile
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-IMAGE = 'alpine:edge@sha256:020dfcbaaf4cc1078bf2d9c7ba31a8466e334061dcd2f248001d68f79e52c000'
+RELEASE = '3.24'
+MIRROR = f'https://dl-cdn.alpinelinux.org/alpine/v{RELEASE}'
+IMAGE = f'alpine:{RELEASE}@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf'
 CACHE = Path.home() / '.cache/surface-appliance'
+APKS = f'apks-{RELEASE}'
+# Internal EFI extensions add packages to the frozen base, so they keep its Alpine edge pins.
+# Those files have left the mirror; only a preserved cache/apks still has them.
+FROZEN_LOCK = HERE / 'packages-6258b2a5368a.lock'
+FROZEN_IMAGE = 'alpine:edge@sha256:020dfcbaaf4cc1078bf2d9c7ba31a8466e334061dcd2f248001d68f79e52c000'
+FROZEN_APKS = 'apks'
 LICENSE_URL = 'https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260916/LICENSES/LICENCE.NXP'
 LICENSE_SHA = '043048cbf0e5dd45ed58855949c41aa4b447751a871a36d80a23e398bbf3746d'
 FIRMWARE = 'lib/firmware/mrvl/sd8797_uapsta.bin.zst'
@@ -219,21 +227,21 @@ def stage_inside(base_image, lock, cache, destination):
 
 
 def stage_extension_packages(base, destination, cache=CACHE):
-    verified_apk_paths(HERE / 'packages.lock', cache / 'apks')
+    verified_apk_paths(FROZEN_LOCK, cache / FROZEN_APKS)
     license_path(cache)
-    subprocess.run(['docker', 'run', '--rm', '-e', f'HOST_UID={os.getuid()}', '-e', f'HOST_GID={os.getgid()}', '-v', f'{HERE}:/appliance:ro', '-v', f'{cache}:/cache:ro', '-v', f'{base}:/base.squashfs:ro', '-v', f'{destination.parent}:/work', IMAGE, 'sh', '-ec', 'apk add --no-cache python3 squashfs-tools; python3 /appliance/package_payload.py stage /base.squashfs /work/' + destination.name + '; chown -R "$HOST_UID:$HOST_GID" /work/' + destination.name + ' /work/package-inventory.json'], check=True)
+    subprocess.run(['docker', 'run', '--rm', '-e', f'HOST_UID={os.getuid()}', '-e', f'HOST_GID={os.getgid()}', '-v', f'{HERE}:/appliance:ro', '-v', f'{cache}:/cache:ro', '-v', f'{base}:/base.squashfs:ro', '-v', f'{destination.parent}:/work', FROZEN_IMAGE, 'sh', '-ec', 'apk add --no-cache python3 squashfs-tools; python3 /appliance/package_payload.py stage /base.squashfs /work/' + destination.name + '; chown -R "$HOST_UID:$HOST_GID" /work/' + destination.name + ' /work/package-inventory.json'], check=True)
     return destination.parent / 'package-inventory.json'
 
 
-def extend_lock_inside():
+def extend_lock_inside(refresh):
     lock = HERE / 'packages.lock'
-    packages = read_lock(lock)
+    packages = {} if refresh else read_lock(lock)
     requested = [line.split('#', 1)[0].strip() for line in (HERE / 'packages.txt').read_text().splitlines()]
     additions = [name for name in requested if name and name not in packages]
     if not additions:
         return
-    cache = Path('/cache/apks')
-    paths = verified_apk_paths(lock, cache)
+    cache = Path('/cache') / APKS
+    paths = [] if refresh else verified_apk_paths(lock, cache)
     keys = Path('/keys')
     keys.mkdir()
     for key in Path('/usr/share/apk/keys/armv7').iterdir():
@@ -244,20 +252,21 @@ def extend_lock_inside():
         before = installed(root)
         (root / 'etc/apk/world').write_text(''.join(f'{p.name}={p.version}\n' for p in packages.values()))
         repositories = root / 'etc/apk/repositories'
-        repositories.write_text('https://dl-cdn.alpinelinux.org/alpine/edge/main\nhttps://dl-cdn.alpinelinux.org/alpine/edge/community\n')
+        repositories.write_text(f'{MIRROR}/main\n{MIRROR}/community\n')
         subprocess.run(['apk', '--root', str(root), '--arch', 'armv7', '--keys-dir', str(keys), '--no-scripts', '--update-cache', 'add', *additions], check=True)
         after = installed(root)
         if any(after.get(name, ())[:2] != record[:2] for name, record in before.items()):
             raise ValueError('dependency update would change an existing pin')
-        for name in sorted(set(after) - set(packages)):
-            version, arch, _ = after[name]
-            if arch not in ('armv7', 'noarch'):
-                raise ValueError('unexpected dependency architecture')
-            target = cache / f'{name}-{version}.apk'
-            if not target.exists():
-                subprocess.run(['apk', '--arch', 'armv7', '--keys-dir', str(keys), '--repositories-file', str(repositories), '--update-cache', 'fetch', '--output', str(cache), f'{name}={version}'], check=True)
-            subprocess.run(['apk', '--keys-dir', str(keys), 'verify', str(target)], check=True)
-            packages[name] = LockedPackage(name, version, digest(target))
+        added = {name: cache / f'{name}-{after[name][0]}.apk' for name in sorted(set(after) - set(packages))}
+        if any(after[name][1] not in ('armv7', 'noarch') for name in added):
+            raise ValueError('unexpected dependency architecture')
+        missing = [name for name, target in added.items() if not target.exists()]
+        if missing:
+            subprocess.run(['apk', '--arch', 'armv7', '--keys-dir', str(keys), '--repositories-file', str(repositories), '--update-cache', 'fetch', '--output', str(cache), *missing], check=True)
+        # Fails if the mirror moved past an installed version between the two commands.
+        subprocess.run(['apk', '--keys-dir', str(keys), 'verify', *map(str, added.values())], check=True)
+        for name, target in added.items():
+            packages[name] = LockedPackage(name, after[name][0], digest(target))
         temporary_lock = lock.with_suffix('.lock.tmp')
         temporary_lock.write_text(''.join(f'{p.name} {p.version} {p.sha256}\n' for p in sorted(packages.values(), key=lambda p: p.name)))
         temporary_lock.chmod(0o644)
@@ -266,36 +275,44 @@ def extend_lock_inside():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('paths', 'license', 'stage', 'fetch', 'extend', 'extend-inside'))
+    parser.add_argument('command', choices=('image', 'paths', 'license', 'stage', 'fetch', 'extend', 'extend-inside'))
     parser.add_argument('arguments', nargs='*')
+    parser.add_argument('--refresh', action='store_true', help='replace every pin with the current version')
     args = parser.parse_args()
-    if args.command == 'paths':
-        for path in verified_apk_paths(HERE / 'packages.lock', CACHE / 'apks'):
+    if args.command == 'image':
+        print(IMAGE)
+    elif args.command == 'paths':
+        for path in verified_apk_paths(HERE / 'packages.lock', CACHE / APKS):
             print(path)
     elif args.command == 'license':
         print(license_path())
     elif args.command == 'stage':
-        stage_inside(Path(args.arguments[0]), HERE / 'packages.lock', Path('/cache/apks'), Path(args.arguments[1]))
+        stage_inside(Path(args.arguments[0]), FROZEN_LOCK, Path('/cache') / FROZEN_APKS, Path(args.arguments[1]))
     elif args.command == 'extend-inside':
-        extend_lock_inside()
+        extend_lock_inside(args.refresh)
     elif args.command == 'extend':
-        subprocess.run([sys.executable, __file__, 'fetch'], check=True)
-        subprocess.run(['docker', 'run', '--rm', '-e', f'HOST_UID={os.getuid()}', '-e', f'HOST_GID={os.getgid()}', '-v', f'{HERE}:/appliance', '-v', f'{CACHE}:/cache', IMAGE, 'sh', '-ec', 'apk add --no-cache python3 alpine-keys; python3 /appliance/package_payload.py extend-inside; chown \"$HOST_UID:$HOST_GID\" /appliance/packages.lock'], check=True)
+        (CACHE / APKS).mkdir(parents=True, exist_ok=True)
+        if not args.refresh:
+            subprocess.run([sys.executable, __file__, 'fetch'], check=True)
+        subprocess.run(['docker', 'run', '--rm', '-e', f'HOST_UID={os.getuid()}', '-e', f'HOST_GID={os.getgid()}', '-v', f'{HERE}:/appliance', '-v', f'{CACHE}:/cache', IMAGE, 'sh', '-ec', 'apk add --no-cache python3 alpine-keys; python3 /appliance/package_payload.py extend-inside' + (' --refresh' if args.refresh else '') + '; chown \"$HOST_UID:$HOST_GID\" /appliance/packages.lock'], check=True)
         license_path()
     else:
-        cache = CACHE / 'apks'
+        cache = CACHE / APKS
         cache.mkdir(parents=True, exist_ok=True)
         for package in read_lock(HERE / 'packages.lock').values():
             target = cache / package.filename
             if not target.exists():
                 for repository in ('main', 'community'):
                     try:
-                        urllib.request.urlretrieve(f'https://dl-cdn.alpinelinux.org/alpine/edge/{repository}/armv7/{package.filename}', target)
+                        urllib.request.urlretrieve(f'{MIRROR}/{repository}/armv7/{package.filename}', target)
                         break
                     except urllib.error.HTTPError as error:
                         target.unlink(missing_ok=True)
                         if error.code != 404:
                             raise
+                else:
+                    sys.exit(f'{package.filename} was replaced on the Alpine mirror; '
+                             'run appliance/lock.sh --refresh to pin the current versions')
         verified_apk_paths(HERE / 'packages.lock', cache)
         license_path()
         subprocess.run(['docker', 'run', '--rm', '-v', f'{HERE}:/appliance:ro', '-v', f'{cache}:/cache:ro', IMAGE, 'sh', '-ec', 'apk add --no-cache alpine-keys; mkdir /keys; cp -L /usr/share/apk/keys/armv7/* /keys/; while read -r name version sha; do apk --keys-dir /keys verify "/cache/$name-$version.apk"; done < /appliance/packages.lock'], check=True)

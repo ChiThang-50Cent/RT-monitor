@@ -221,7 +221,7 @@ def main():
         namespace = f'appliance/{rid}'
 
         old_cmdline = manifest['cmdline']
-        cmdline = old_cmdline.replace(SOURCE_RID, rid) + ' ' + ' '.join(DIAG_ARGS)
+        cmdline = ' '.join([old_cmdline.replace(SOURCE_RID, rid), f"appliance.boot_uuid={manifest['boot_uuid']}", *DIAG_ARGS])
         startup = work / 'startup.nsh'
         template = (source / 'payload/startup.nsh').read_text().splitlines()
         lines = []

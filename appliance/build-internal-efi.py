@@ -87,7 +87,7 @@ def build_payloads(work, base, package):
     (initout / 'kernel').symlink_to(kernel, target_is_directory=True)
     subprocess.run(['bash', str(HERE / 'build-initramfs.sh'), str(initout), str(descriptor)], check=True)
     payloads = {'extension.squashfs': extension, 'release.conf': descriptor, 'initramfs': initout / 'initramfs', 'zImage': package / 'zImage', 'tegra30-microsoft-surface-rt-efi.dtb': package / 'tegra30-microsoft-surface-rt-efi.dtb'}
-    inputs = {'packages_lock_sha256': efi.digest(HERE / 'packages.lock'), 'init_source_sha256': efi.digest(HERE / 'initramfs/init'), 'package_payload_sha256': efi.digest(HERE / 'package_payload.py'), 'package_inventory_sha256': efi.digest(inventory)}
+    inputs = {'packages_lock_sha256': efi.digest(package_payload.FROZEN_LOCK), 'init_source_sha256': efi.digest(HERE / 'initramfs/init'), 'package_payload_sha256': efi.digest(HERE / 'package_payload.py'), 'package_inventory_sha256': efi.digest(inventory)}
     return payloads, inventory, inputs
 
 
@@ -155,6 +155,7 @@ def build(out, payload_from=None):
         proven_line = next(line for line in (package / 'startup.nsh').read_text().splitlines() if line.startswith('\\zImage '))
         args = proven_line.split()[3:]
         args = [f'appliance.release={rid}' if arg.startswith('appliance.release=') else arg for arg in args]
+        args.append(f'appliance.boot_uuid={efi.boot_uuid()}')
         prefix = '\\' + namespace.replace('/', '\\') + '\\'
         cmdline = prefix + 'zImage initrd=' + prefix + 'initramfs dtb=' + prefix + 'tegra30-microsoft-surface-rt-efi.dtb ' + ' '.join(args)
         startup = work / 'startup.nsh'
@@ -164,7 +165,7 @@ def build(out, payload_from=None):
         copy(proven / 'manifest.json', artifact / 'recovery/source-manifest.json')
         copy(HERE / 'install/internal-efi-pc.py', artifact / 'internal-efi-pc.py')
         copy(inventory, artifact / 'package-inventory.json')
-        manifest = {'schema': 1, 'release_id': rid, 'identity': identity, 'boot_uuid': efi.UUID, 'filesystem': 'vfat', 'source_manifest_sha256': identity['source_manifest_sha256'], 'cmdline': cmdline, 'required_base': {'id': efi.BASE_ID, 'path': f'appliance/{efi.BASE_ID}/rootfs.squashfs', 'sha256': efi.BASE_SHA, 'size': base.stat().st_size}, 'files': sorted(files, key=lambda e: (e['order'], e['target']))}
+        manifest = {'schema': 1, 'release_id': rid, 'identity': identity, 'boot_uuid': efi.boot_uuid(), 'filesystem': 'vfat', 'source_manifest_sha256': identity['source_manifest_sha256'], 'cmdline': cmdline, 'required_base': {'id': efi.BASE_ID, 'path': f'appliance/{efi.BASE_ID}/rootfs.squashfs', 'sha256': efi.BASE_SHA, 'size': base.stat().st_size}, 'files': sorted(files, key=lambda e: (e['order'], e['target']))}
         (artifact / 'manifest.json').write_bytes(efi.canonical(manifest) + b'\n')
         efi.load_bundle(artifact)
         final = out / rid

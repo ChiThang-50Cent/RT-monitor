@@ -8,7 +8,7 @@ fi
 
 OUT=$(realpath -m "$1")
 HERE=$(dirname "$(realpath "$0")")
-CACHE_DIR="$HOME/.cache/surface-appliance/apks"
+CACHE_DIR="$HOME/.cache/surface-appliance/apks-3.24"
 LOCK_FILE="$HERE/packages.lock"
 OVERLAY_DIR="$HERE/overlay"
 MODULES_SRC="$OUT/kernel/modules"
@@ -47,7 +47,7 @@ docker run --rm \
     -v "$OVERLAY_DIR":/overlay:ro \
     -v "$LICENSE":/LICENCE.NXP:ro \
     -v "$OUT":/out \
-    alpine:edge@sha256:020dfcbaaf4cc1078bf2d9c7ba31a8466e334061dcd2f248001d68f79e52c000 sh -e -c '
+    "$(python3 "$HERE/package_payload.py" image)" sh -e -c '
 apk add --no-cache alpine-keys qemu-arm proot squashfs-tools tar
 
 mkdir -p /keys /target/etc/apk/keys
@@ -74,7 +74,7 @@ chown 0:0 /target/lib
 chown -R 0:0 /target/lib/modules
 
 echo "Applying overlay..."
-tar -C /overlay --owner=0 --group=0 -cf - . | tar -C /target -xpf -
+tar -C /overlay --owner=0 --group=0 --exclude=__pycache__ -cf - . | tar -C /target -xpf -
 mkdir -p /target/usr/share/licenses/surface-wifi
 cp /LICENCE.NXP /target/usr/share/licenses/surface-wifi/LICENCE.NXP
 chmod 644 /target/usr/share/licenses/surface-wifi/LICENCE.NXP
@@ -83,7 +83,7 @@ test -u /target/usr/bin/doas
 
 # Ensure critical permissions
 mkdir -p /target/media/boot /target/run /target/var/run /target/home/user
-chmod 755 /target/usr/sbin/surface-boot-select 2>/dev/null || true
+chmod 755 /target/usr/sbin/surface-boot-select /target/usr/sbin/surface-net-recover /target/usr/libexec/surface-idle
 chmod 400 /target/etc/doas.conf
 chmod 640 /target/etc/shadow
 chmod 600 /target/etc/ssh/sshd_config
@@ -101,7 +101,7 @@ done) > "$PSEUDO_FILE"
 
 echo "Building /out/rootfs.squashfs..."
 rm -f /out/rootfs.squashfs
-mksquashfs /target /out/rootfs.squashfs -comp gzip -pf "$PSEUDO_FILE" -noappend
+mksquashfs /target /out/rootfs.squashfs -comp gzip -pf "$PSEUDO_FILE" -noappend -mkfs-time 0 -all-time 0
 
 chown "$HOST_UID:$HOST_GID" /out/rootfs.squashfs
 chmod 644 /out/rootfs.squashfs

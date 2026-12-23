@@ -10,7 +10,7 @@ SURFACE="-i $HOME/.ssh/surface_omp -o UserKnownHostsFile=$PWD/surface-known-host
 
 ## Power on the Surface
 
-For an internal EFI installation that has passed the cold-boot checks in [Install internal EFI](install.md#install-internal-efi), press and release **Power**. Leave the ethernet adapter connected. No APX cable, boot USB, Volume button, or menu selection should be needed.
+For an internal EFI installation that has passed the cold-boot checks in [Install internal EFI](internal-efi.md), press and release **Power**. Leave the ethernet adapter connected. No APX cable, boot USB, Volume button, or menu selection should be needed.
 
 Release `16e87bd88729a4fc5393e3a5` passed this check on 2026-12-19: Power only, about 33 seconds to the display. A new bundle remains a candidate until its own cold boot succeeds. Building a bundle does not install it or prove that the firmware selects it.
 
@@ -144,11 +144,11 @@ Do not use a forced power cut to shut down Nura. Nura writes to its ext4 partiti
 
 	The command prints `DEFAULT surface-rt`.
 
-2. Power off the appliance, then use the **APX and RAM U-Boot recovery path** under [Power on the Surface](#power-on-the-surface). Select **boot Linux from internal storage**. Nura starts. To undo the internal EFI installation itself, restore its backup as described in [Install internal EFI](install.md#install-internal-efi).
+2. Power off the appliance, then use the **APX and RAM U-Boot recovery path** under [Power on the Surface](#power-on-the-surface). Select **boot Linux from internal storage**. Nura starts. To undo the internal EFI installation itself, restore its backup as described in [Install internal EFI](internal-efi.md).
 
 ## Switch from Nura to the appliance
 
-This procedure selects a full release already listed in extlinux. An internal EFI extension ID is not an extlinux label. To install that release, follow [Install internal EFI](install.md#install-internal-efi) instead.
+This procedure selects a full release already listed in extlinux. An internal EFI extension ID is not an extlinux label. To install that release, follow [Install internal EFI](internal-efi.md) instead.
 
 1. Shut down Nura with `sudo poweroff`.
 2. Enter APX mode, connect the A-to-A cable, and run `appliance/load-uboot.sh`.
@@ -163,7 +163,7 @@ This procedure selects a full release already listed in extlinux. An internal EF
 
 ## Recover when the appliance does not boot
 
-`recovery-pc.sh restore` puts back the original Nura `extlinux.conf` that the first install saved. It touches only the boot partition and needs no `sudo`.
+`recovery-pc.sh restore` undoes the first install's change to `extlinux.conf`: it puts back the saved file, or removes the file if Nura had none. It touches only the boot partition and needs no `sudo`.
 
 This command does not restore overwritten EFI files. Use the internal EFI installer's verified backup to undo that installation.
 
@@ -176,15 +176,15 @@ This command does not restore overwritten EFI files. Use the internal EFI instal
 	appliance/recovery-pc.sh restore
 	```
 
-	`restore` prints `DEFAULT surface-rt`.
+	`restore` prints `DEFAULT surface-rt`, or says that it removed `extlinux.conf`.
 
 4. Press a button on the Surface to leave the USB disk mode. Then select **boot Linux from internal storage**. Nura starts.
 
-The restored file has no appliance entries. The release files stay in `/boot/appliance/`. To boot the appliance again, run `surface-install.sh` from Nura as in [Stage the release on Nura](install.md#8-stage-the-release-on-nura), then select the release.
+The restored file has no appliance entries. The release files stay in `/boot/appliance/`. To boot the appliance again, run `surface-install.sh` from Nura as in [Copy the OS to the Surface](install.md#7-copy-the-os-to-the-surface), then select the release.
 
 ## Update the appliance
 
-For an internal EFI extension release, use [Install internal EFI](install.md#install-internal-efi) to build and install another verified bundle. Preserve `6258b2a5368a`; extension releases depend on that frozen base.
+For an internal EFI extension release, use [Install internal EFI](internal-efi.md) to build and install another verified bundle. Preserve `6258b2a5368a`; extension releases depend on that frozen base.
 
 The following procedure builds a full release for the RAM U-Boot path:
 
@@ -196,7 +196,7 @@ The following procedure builds a full release for the RAM U-Boot path:
 	```
 
 3. [Switch to Nura](#switch-to-nura).
-4. Stage the new release as in [Stage the release on Nura](install.md#8-stage-the-release-on-nura).
+4. Stage the new release as in [Copy the OS to the Surface](install.md#7-copy-the-os-to-the-surface).
 5. [Switch from Nura to the appliance](#switch-from-nura-to-the-appliance) with the new `<id>`.
 6. Check the boot:
 
@@ -204,7 +204,7 @@ The following procedure builds a full release for the RAM U-Boot path:
 	appliance/verify-boot.sh <id>
 	```
 
-`display_receiver.py`, `surface_xv.py`, `surface_protocol.py`, `surface_power.py`, and `surface_cursor.py` under `surface-gud/` have copies in `appliance/overlay/home/user/`. Update both copies before you build. Rebuild the PC helper with `sh surface-gud/build-cursor-capture.sh` after changing `surface_cursor_capture.c`. Update both endpoints together.
+`display_receiver.py`, `surface_xv.py`, `surface_protocol.py`, `surface_power.py`, `surface_cursor.py`, and `surface_admission.py` under `surface-gud/` have copies in `appliance/overlay/home/user/`. Update both copies before you build. Rebuild the PC helper with `sh surface-gud/build-cursor-capture.sh` after changing `surface_cursor_capture.c`. Update both endpoints together.
 
 Old releases stay on the boot partition. To delete one, run this on Nura:
 
@@ -229,10 +229,12 @@ These fields matter most:
 | `present_fps` | About 30 |
 | `gap_ms.p50` | About 32.4, which is 2 vblanks of the 61.78 Hz panel |
 | `gap_ms.p95` | 37 to 48. About 6% of frames wait 3 vblanks. |
-| `source-age-upper-ms p50` | About 80 |
+| `capture-ACK-ms p50` | About 80 while the image moves. It counts from the arrival of a capture at the sender. |
+
+After 2 seconds without a change on the monitor, the sender sends 5 frames per second until the image changes again. A batch then takes 20 seconds, and `present_fps`, `gap_ms`, and the ACK `fps` describe that idle rate. Judge smoothness only while something moves.
 
 Cursor movement uses a separate SSH connection and is not represented by the
-video frame-gap or source-age fields. A missing cursor channel fails the
+video frame-gap or capture-ACK fields. A missing cursor channel fails the
 connection rather than silently reverting to an embedded cursor.
 
 To exercise the current cursor sources on the Surface without installing them,

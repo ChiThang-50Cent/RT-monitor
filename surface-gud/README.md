@@ -19,7 +19,10 @@ encode video or copy decoded Surface pixels.
   panel remains at 1366x768; Xorg reports 60 Hz but DRM vblanks measure
   61.78 Hz. Stream target is not a stable-rate guarantee.
 - NVENC uses baseline/CAVLC, no B frames or lookahead, ultra-low-latency tuning,
-  a 12 Mbit/s CBR target, and repeated sequence headers.
+  a 12 Mbit/s CBR target, and repeated sequence headers. There is no periodic
+  intra frame (`gop-size=-1`): the transport is lossless and each connection has
+  its own encoder. The default of one every 75 frames dropped still text from 67
+  to 26 dB PSNR every 2.5 seconds, and re-sharpening it used the full bitrate.
 - H.264 is lossy 4:2:0. Native geometry does **not** imply pixel-exact RGB:
   fine colored text can lose chroma detail. This replaces the lossless LZ4/
   copy-region implementation rather than retaining a fallback.
@@ -30,7 +33,9 @@ encode video or copy decoded Surface pixels.
   touch/input is not forwarded.
 - A latest-only raw capture sink discards stale frames **before** encoding.
   A monotonic host frame clock selects images at 30 fps and repeats the last
-  owned capture while idle. It does not depend on PipeWire keepalive timestamps
+  owned capture for 2 seconds, until its quality settles. It then sends 5
+  frames per second as a keepalive until a new capture arrives, and sends that
+  one at once. It does not depend on PipeWire keepalive timestamps
   or `videorate` to keep the transport alive. Three admission credits bound the
   entire encoder/transport/presentation path; only an ordered visible ACK
   releases a credit. Encoded interframes are never dropped independently.
@@ -56,7 +61,8 @@ encode video or copy decoded Surface pixels.
   immediately; fresh capture→ACK p50/p95 88/101 ms versus 71/87 ms.
 - The Mutter monitor exists only while a receiver can show it. The sender
   probes the Surface's SSH port every 2 s and creates the monitor after the
-  first receiver reports ready. After a receiver connection ends, the monitor
+  first receiver reports ready. While the PC's lock screen is active, GNOME
+  refuses new virtual monitors, so the sender does not start a receiver. After a receiver connection ends, the monitor
   and its capture stay for 15 s so a brief cable or adapter loss keeps the
   window layout; after that the monitor is removed and GNOME moves its windows
   to the remaining displays. Each
@@ -113,17 +119,14 @@ sh surface-gud/build-cursor-capture.sh
 scp -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
   -o StrictHostKeyChecking=yes surface-gud/display_receiver.py \
   surface-gud/surface_xv.py surface-gud/surface_protocol.py surface-gud/surface_power.py \
-  surface-gud/surface_cursor.py \
+  surface-gud/surface_cursor.py surface-gud/surface_admission.py \
   user@10.42.0.2:/home/user/
 
 # Foreground mode (do not run alongside the service).
 /usr/bin/python3 surface-gud/display_sender.py
 
-# First installation; unit assumes this checkout is ~/code/sureface.
-install -Dm644 surface-gud/surface-display.service \
-  ~/.config/systemd/user/surface-display.service
-systemctl --user daemon-reload
-systemctl --user enable --now surface-display.service
+# Install and start the user service for this checkout.
+surface-gud/install-service.sh
 
 # Apply endpoint updates when the service is already running.
 systemctl --user restart surface-display.service
@@ -135,7 +138,7 @@ The Surface must already be running the appliance OS (`appliance/`) or the
 Nura XFCE session, with its SSH server up. Stopping
 the host service removes its virtual monitor; a host service restart recreates
 it, unlike a receiver-only reconnect. Internal EFI installation and its physical
-cold-boot checks are documented in [Install internal EFI](../docs/install.md#install-internal-efi).
+cold-boot checks are documented in [Install internal EFI](../docs/internal-efi.md).
 Until those checks pass, keep the proven rescue USB and APX recovery assets.
 
 The appliance receiver requires the matching `surface-idle` presentation controller.
@@ -143,10 +146,10 @@ Do not copy a new receiver alone onto the preserved base appliance. Install its
 complete extension release. Nura desktop operation does not acquire that lease.
 
 Logs report 100-frame batches: acknowledged throughput, compressed payload
-bandwidth, fresh-capture-timestamp-to-ACK upper bounds, wire-to-ACK duration,
-and receiver presentation intervals. Source time is correlated against the
-capture pipeline's system clock/base time, not NVENC's shifted output
-timestamp. Source-age `n` counts only new captures; `n=0` is normal when
+bandwidth, capture-arrival-to-ACK and wire-to-ACK durations, and receiver
+presentation intervals. Capture time is when the frame reached the sender,
+because Mutter's buffer timestamps do not advance; compositor and PipeWire delay
+before that is not included. `capture-ACK-ms` counts only new captures; `n=0` is normal when
 repeating an unchanged idle image. ACK counts are not unique-content FPS.
 
 Ordinary GTK motion smokes exercise the production capture/network path, not

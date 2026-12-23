@@ -10,6 +10,10 @@
 /lab/clip.frames
 __pycache__/
 
+# Settings and identity of one device
+/device.conf
+/surface-known-hosts
+
 # Agents
 AGENTS.md
 AI-HANDOFF.md

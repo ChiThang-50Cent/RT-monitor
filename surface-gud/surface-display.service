@@ -5,7 +5,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 %h/code/sureface/surface-gud/display_sender.py
+ExecStart=/usr/bin/python3 "@REPO@/surface-gud/display_sender.py"
 Restart=always
 RestartSec=3
 TimeoutStopSec=20

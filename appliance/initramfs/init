@@ -24,7 +24,16 @@ for ko in /lib/modules/*/*/*/*.ko* /lib/modules/*/*/*/*/*.ko*; do
     [ -f "$ko" ] && insmod "$ko" 2>/dev/null || true
 done
 
-BOOT_UUID="17C0-8631"
+BOOT_UUID=""
+for opt in $(cat /proc/cmdline); do
+    case "$opt" in
+        appliance.boot_uuid=*) BOOT_UUID="${opt#appliance.boot_uuid=}" ;;
+    esac
+done
+case "$BOOT_UUID" in
+    [0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[0-9A-F][0-9A-F][0-9A-F][0-9A-F]) ;;
+    *) rescue_shell "Missing or invalid appliance.boot_uuid=<uuid> parameter in /proc/cmdline" ;;
+esac
 BOOT_DEV=""
 TIMEOUT=15
 

@@ -11,6 +11,7 @@ from unittest.mock import patch
 SPEC = importlib.util.spec_from_file_location('internal_efi', Path(__file__).resolve().parents[1] / 'appliance/install/internal-efi-pc.py')
 efi = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(efi)
+UUID = '1234-ABCD'
 
 
 def sha(data):
@@ -39,10 +40,13 @@ class InternalEfiTransactionTests(unittest.TestCase):
         self.bundle.mkdir()
         self.backup = self.home / 'backup'
         self.base = b'fixture frozen squashfs dependency'
+        uuid = patch.object(efi, 'boot_uuid', return_value=UUID)
+        uuid.start()
+        self.addCleanup(uuid.stop)
         self.base_patch = patch.object(efi, 'BASE_SHA', sha(self.base))
         self.base_patch.start()
         self.addCleanup(self.base_patch.stop)
-        self.identity = {'uuid': efi.UUID, 'serial': 'fixture-device', 'disk_size': 1000000000}
+        self.identity = {'uuid': UUID, 'serial': 'fixture-device', 'disk_size': 1000000000}
         for name in efi.LAYOUT:
             put(self.target, name, ('original Nura ' + name).encode())
         put(self.target, f'appliance/{efi.BASE_ID}/rootfs.squashfs', self.base)
@@ -67,7 +71,7 @@ class InternalEfiTransactionTests(unittest.TestCase):
             put(self.bundle, 'payload/' + name, data)
             order = 40 if name in ('EFI/BOOT/BOOTARM.EFI', 'EFI/Microsoft/Boot/bootmgfw.efi') else 30 if name == 'startup.nsh' else 10 if name.startswith(ns) else 20
             entries.append({'target': name, 'source': 'payload/' + name, 'sha256': sha(data), 'size': len(data), 'order': order})
-        self.manifest = {'schema': 1, 'release_id': self.rid, 'identity': identity, 'boot_uuid': efi.UUID, 'filesystem': 'vfat', 'cmdline': cmdline, 'required_base': {'id': efi.BASE_ID, 'path': f'appliance/{efi.BASE_ID}/rootfs.squashfs', 'sha256': sha(self.base), 'size': len(self.base)}, 'files': entries}
+        self.manifest = {'schema': 1, 'release_id': self.rid, 'identity': identity, 'boot_uuid': UUID, 'filesystem': 'vfat', 'cmdline': cmdline, 'required_base': {'id': efi.BASE_ID, 'path': f'appliance/{efi.BASE_ID}/rootfs.squashfs', 'sha256': sha(self.base), 'size': len(self.base)}, 'files': entries}
         self.save_manifest()
         self.original = snapshot(self.target)
 
@@ -248,12 +252,15 @@ class InternalEfiTransactionTests(unittest.TestCase):
 
 class ProductionDiscoveryTests(unittest.TestCase):
     def setUp(self):
+        uuid = patch.object(efi, 'boot_uuid', return_value=UUID)
+        uuid.start()
+        self.addCleanup(uuid.stop)
         partition = patch.object(efi, 'partition_number', return_value='1')
         self.partition_number = partition.start()
         self.addCleanup(partition.stop)
 
     def disk(self, **changes):
-        partition = {'path': '/dev/fixture1', 'uuid': efi.UUID, 'fstype': 'vfat', 'type': 'part', 'partn': 1, 'size': 500000000, 'mountpoints': [None]}
+        partition = {'path': '/dev/fixture1', 'uuid': UUID, 'fstype': 'vfat', 'type': 'part', 'partn': 1, 'size': 500000000, 'mountpoints': [None]}
         partition.update(changes)
         return {'path': '/dev/fixture', 'type': 'disk', 'tran': 'usb', 'size': 32000000000, 'serial': 'fixture-serial', 'children': [partition]}
 
@@ -274,6 +281,21 @@ class ProductionDiscoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'mount source'):
                 with efi.mounted_target(True):
                     self.fail('must not yield wrong mount')
+
+
+class DeviceConfTests(unittest.TestCase):
+    def test_target_uuid_comes_only_from_a_well_formed_device_conf(self):
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / 'device.conf'
+            with patch.object(efi, 'DEVICE_CONF', conf):
+                with self.assertRaisesRegex(ValueError, 'device.conf.example'):
+                    efi.boot_uuid()
+                for text in ('BOOT_UUID=\n', 'BOOT_UUID=1234-abcd\n', 'BOOT_UUID=1234-ABCD-1\n', '# BOOT_UUID=1234-ABCD\n'):
+                    conf.write_text(text)
+                    with self.subTest(text=text), self.assertRaises(ValueError):
+                        efi.boot_uuid()
+                conf.write_text('# comment\nBOOT_UUID=1234-ABCD\n')
+                self.assertEqual(efi.boot_uuid(), '1234-ABCD')
 
 
 if __name__ == '__main__':

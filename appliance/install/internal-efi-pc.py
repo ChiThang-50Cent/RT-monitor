@@ -15,9 +15,21 @@ import sys
 
 BASE_ID = '6258b2a5368a'
 BASE_SHA = '48e1fb2c68aade6b2ae28faa14482ed332f67bcd27a2a3dc27449d3eae13516f'
-UUID = '17C0-8631'
+DEVICE_CONF = Path(__file__).resolve().parents[2] / 'device.conf'
 RESERVE = 15 * 1024 * 1024
 LAYOUT = ('extlinux/extlinux.conf', 'vmlinuz', 'initramfs', 'dtbs/tegra30-microsoft-surface-rt.dtb')
+
+
+def boot_uuid():
+    """Return the boot partition UUID of this owner's Surface; there is no default on purpose."""
+    try:
+        text = DEVICE_CONF.read_text()
+    except FileNotFoundError:
+        raise ValueError(f'{DEVICE_CONF} missing; copy device.conf.example and set BOOT_UUID') from None
+    match = re.search(r'^BOOT_UUID=([0-9A-F]{4}-[0-9A-F]{4})$', text, re.MULTILINE)
+    if match is None:
+        raise ValueError(f'BOOT_UUID in {DEVICE_CONF} must look like 1234-ABCD')
+    return match[1]
 
 
 def digest(path):
@@ -68,7 +80,7 @@ def check_hash(value):
 
 
 def validate_manifest(manifest):
-    if manifest['schema'] != 1 or manifest['boot_uuid'] != UUID or manifest['filesystem'] != 'vfat':
+    if manifest['schema'] != 1 or manifest['boot_uuid'] != boot_uuid() or manifest['filesystem'] != 'vfat':
         raise ValueError('unsupported bundle or target')
     rid = manifest['release_id']
     if not re.fullmatch('[0-9a-f]{24}', rid) or hashlib.sha256(canonical(manifest['identity'])).hexdigest()[:24] != rid:
@@ -408,10 +420,11 @@ def partition_number(device):
 def discover_target():
     data = run_json(['lsblk', '--json', '--tree', '--bytes', '--paths', '--output', 'PATH,UUID,FSTYPE,TYPE,TRAN,SIZE,SERIAL,WWN,MOUNTPOINTS'])
     matches = []
+    expected = boot_uuid()
     def visit(node, disk=None):
         if node.get('type') == 'disk':
             disk = node
-        if node.get('uuid') == UUID:
+        if node.get('uuid') == expected:
             matches.append((node, disk))
         for child in node.get('children', []):
             visit(child, disk)
@@ -422,7 +435,7 @@ def discover_target():
     part, disk = matches[0]
     if disk is None or disk.get('tran') != 'usb' or part.get('fstype') != 'vfat' or part.get('type') != 'part' or partition_number(part['path']) != '1':
         raise ValueError('target is not USB UMS vfat partition 1')
-    identity = {'uuid': UUID, 'disk_size': disk['size'], 'partition_size': part['size'], 'serial': disk.get('serial'), 'wwn': disk.get('wwn')}
+    identity = {'uuid': expected, 'disk_size': disk['size'], 'partition_size': part['size'], 'serial': disk.get('serial'), 'wwn': disk.get('wwn')}
     return part, identity
 
 

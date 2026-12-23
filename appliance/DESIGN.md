@@ -6,7 +6,7 @@ The Surface runs a read-only OS with SSH, OpenTegra Xorg, and a display receiver
 
 | Area | Choice | Why |
 |---|---|---|
-| Userspace source | Alpine edge armv7 binary APKs, version-locked in `packages.lock`. The `.apk` files are archived under `cache/apks/` and checked by sha256. | GStreamer 1.28.7 is the exact version proven on this device; v3.24 ships 1.28.3. Rebuilding userspace from source would add work without changing what boots. |
+| Userspace source | Alpine 3.24 armv7 binary APKs, version-locked in `packages.lock` and checked by sha256 and signature. | A stable release only replaces a package with a patched build, so `lock.sh --refresh` keeps working after a pinned file leaves the mirror. Alpine edge moved to Xorg 26 and dropped 114 of the 249 files pinned in October. The frozen base `6258b2a5368a` and its extensions keep the edge pins in `packages-6258b2a5368a.lock`; that set, with GStreamer 1.28.7, is the one proven on hardware. |
 | Init | OpenRC + eudev, Alpine's default | The packages are built for it. No logind, no session manager. The receiver needs neither. |
 | Rootfs | A full `rootfs.squashfs`, or one checked `extension.squashfs` above frozen base `6258b2a5368a`, with a tmpfs writable layer | The extension fits the available boot partition without deleting the base. Both lower layers are read-only. No recursive release inheritance or p2 writes. |
 | Kernel | Pinned tarball `bfffc6d` plus the patch. Config identical to the running kernel. VDE stays `=m`, enabled with `tegra_vde.skip_capture_cache_sync=1` on the cmdline. | The smallest delta from the proven kernel. In-tree modules are signed by the same build, so there is no taint. |
@@ -22,7 +22,7 @@ The Surface runs a read-only OS with SSH, OpenTegra Xorg, and a display receiver
 PC: appliance/
   build.sh               one entry point: kernel → rootfs → initramfs → release
   build-kernel.sh        pinned tarball + patch → out/kernel/{zImage,dtb,kernel.release,config,modules/}
-  build-rootfs.sh        Docker alpine:edge, apk --arch armv7 --root, proot+qemu-arm for scripts → out/rootfs.squashfs
+  build-rootfs.sh        Docker alpine:3.24, apk --arch armv7 --root, proot+qemu-arm for scripts → out/rootfs.squashfs
   build-initramfs.sh     busybox-static + storage modules + init → out/initramfs
   build-internal-efi.py  existing overlay + frozen base + proven EFI payloads → extension bundle
   packages.txt           world list (hand-edited)
@@ -33,7 +33,7 @@ PC: appliance/
 Release: ~/surface-releases/<id>/
   zImage  initramfs  tegra30-microsoft-surface-rt.dtb  rootfs.squashfs  manifest.json  SHA256SUMS
 
-Device p1 (FAT, 17C0-8631):
+Device p1 (FAT; its UUID is `BOOT_UUID` in the PC's `device.conf`):
   /vmlinuz /initramfs /dtbs/...          Nura, untouched
   /extlinux/extlinux.conf                Nura label + one label per release
   /appliance/<id>/...                    release files
@@ -80,18 +80,18 @@ Rapid repeated USB disconnects have been observed to leave the controller unable
 ### Software reboot into APX (source only)
 
 The tree also carries the SF-003 software-APX design. None of it is in an installed release, and none of it has run on hardware:
-- `surface-reboot-rcm`, run through its zero-argument doas rule;
+- `surface-reboot-rcm`. No doas rule allows it, so the appliance user cannot run it;
 - the reboot admission lock created by the `surface-lock` service;
 - the receiver lease in `surface_admission.py`, plus the lock in `surface-boot-select`;
 - the `sysfs` override that leaves pstore unmounted.
 
-A release built from this tree includes them, so building one widens the doas policy. That needs owner approval first; see `docs/agent-history/SF-003/`.
+Before enabling the reboot, add its zero-argument doas rule and test it on hardware; see `docs/agent-history/SF-003/`.
 
 ### Shutdown confirmation
 
 The runtime does not infer confirmation visibility from an X11 window alone. It closes receiver admission, revokes existing leases, waits for presenter cleanup, reserves the Xv port, and checks backlight, scanout, rendering, and vblank progress. A failed witness aborts shutdown. Only a counting state has a shutdown deadline.
 
-Local state, socket, UI, and installer checks do not prove Tegra hardware behavior. Physical acceptance includes Power-only boot without rescue USB, visible countdown while streaming, consumed initiating release, fresh-press cancellation, manual-off restoration, network continuity, clean shutdown, and another cold boot. See [Install internal EFI](../docs/install.md#install-internal-efi).
+Local state, socket, UI, and installer checks do not prove Tegra hardware behavior. Physical acceptance includes Power-only boot without rescue USB, visible countdown while streaming, consumed initiating release, fresh-press cancellation, manual-off restoration, network continuity, clean shutdown, and another cold boot. See [Install internal EFI](../docs/internal-efi.md).
 
 
 ## Units

@@ -8,7 +8,7 @@ fi
 
 OUT=$(realpath -m "$1")
 HERE=$(dirname "$(realpath "$0")")
-CACHE_DIR="$HOME/.cache/surface-appliance/apks"
+CACHE_DIR="$HOME/.cache/surface-appliance/apks-3.24"
 LOCK_FILE="$HERE/packages.lock"
 INIT_SRC="$HERE/initramfs/init"
 DESCRIPTOR="${2:-}"

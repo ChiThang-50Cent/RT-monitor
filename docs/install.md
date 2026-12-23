@@ -1,296 +1,212 @@
 # Install RT-monitor
 
-This guide takes a Surface RT that already runs postmarketOS (Nura) on its internal eMMC and ends with the appliance OS showing your PC's second monitor. Nura stays installed as the fallback.
+This guide turns a Microsoft Surface RT into a second monitor for a Linux PC. You build a small OS on the PC and add it to the Surface next to an existing Nura (postmarketOS) installation. Nura stays installed as the fallback.
 
-Plan about an hour. The first kernel build takes about 11 minutes of full CPU on the tested PC.
+Plan two to three hours, mostly downloads and one kernel build.
 
-> [!NOTE]
-> The scripts hard-code the tested device: boot partition UUID `17C0-8631`, IP addresses `10.42.0.1` and `10.42.0.2`, and the Surface user `user` with UID 10000. On another device, change these values in `appliance/` and `surface-gud/` first.
+## Before you start
 
-## Install internal EFI
+Know these limits first:
 
-This procedure applies to the tested Surface with the preserved appliance release `6258b2a5368a` and the EFI chain already proven on its rescue USB. Keep that USB unchanged. This is not a firmware update or a general Surface RT installer.
-
-The new release contains a small read-only extension over the checked base image. It does not replace or delete the base. The tested boot partition has only 110144 KiB free, so a second full image does not fit.
-
-The build also requires retained local inputs that Git does not contain. Preserve `nura/coldboot/nv-efi-kernel-probe/manifest.json` and its complete `package/`, the frozen `~/surface-releases/6258b2a5368a/rootfs.squashfs`, and the matching `~/.cache/surface-appliance/out/kernel/` build output. The builder verifies the retained EFI package and base hashes. A fresh clone alone cannot reconstruct this device-specific release. Do not commit device backups or private recovery material.
-
-Both image paths include optional built-in Wi-Fi for LAN-local SSH. Credentials are not build inputs. Fetch the reviewed APK pins and firmware notice before building:
-
-```sh
-appliance/lock.sh
-```
-
-The cache is `~/.cache/surface-appliance/`. The extension installs signed APK additions in scratch against the frozen package database. Existing packages cannot upgrade. Both images retain only `mrvl/sd8797_uapsta.bin.zst` from the added firmware packages, with the matching [NXP redistribution notice](https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260916/LICENSES/LICENCE.NXP). No firmware blob belongs in Git.
-
-1. From the PC checkout, build the bundle:
-
-	```sh
-	python3 appliance/build-internal-efi.py --out "$HOME/surface-releases/internal-efi"
-	```
-
-	The builder prints the release ID and bundle path. It reuses the proven EFI kernel and device tree, builds the extension and its initramfs, and does not install onto the Surface. It packages `surface-boot.efi` as `EFI/BOOT/shell.efi` (see `appliance/DESIGN.md`), so the cached LLVM toolchain must be present.
-
-	To change only the shared EFI files, add `--payload-from "$HOME/surface-releases/internal-efi/<old-id>"`. The new release then carries the old release's extension, initramfs, kernel, and device tree unchanged.
-
-2. Set `BUNDLE` to the printed path and choose a new backup directory on the PC:
-
-	```sh
-	BUNDLE="$HOME/surface-releases/internal-efi/<id>"
-	BACKUP="$PWD/nura/coldboot/internal-efi-backup-$(date +%Y%m%d-%H%M%S)"
-	```
-
-3. Enter APX on the Surface and connect the A-to-A cable.
-4. Run `appliance/load-uboot.sh`.
-5. Select **mount internal storage** in the U-Boot menu.
-6. Inspect the target and bundle:
-
-	```sh
-	python3 appliance/install/internal-efi-pc.py inspect --bundle "$BUNDLE"
-	```
-
-	The tool must identify the USB-exposed internal FAT partition with UUID `17C0-8631` and verify the preserved base. Do not substitute a guessed `/dev/sdX` path.
-
-7. Install the candidate:
-
-	```sh
-	python3 appliance/install/internal-efi-pc.py install --bundle "$BUNDLE" --backup "$BACKUP"
-	```
-
-	The backup stays on the PC. Keep it for recovery. The installer changes only its declared files on the boot partition. It does not format, repartition, change firmware variables, or write partition 2.
-
-8. Wait for successful verification and unmount before leaving USB disk mode.
-9. Power off the Surface, disconnect the A-to-A cable, and reconnect the ethernet adapter.
-10. Press and release **Power** without a Volume button or boot USB.
-11. Verify that Linux starts without menu input and that pinned SSH reports the new `appliance.release` in `/proc/cmdline`.
-12. Confirm that the display stream resumes with advancing real visible ACKs.
-13. Check a short Power press while streaming. The backlight must toggle without losing the network.
-14. Hold Power for about 3 seconds, then release when the confirmation appears. Verify that the release does not cancel.
-15. Press Power again before the visible 30-second countdown expires. Verify cancellation, restored screen intent, and stream reconnection.
-16. After boot and recovery checks succeed, let a new visible countdown expire. Verify clean shutdown and another Power-only cold boot.
-
-Building and locally testing the bundle does not prove the physical checks. If firmware selection, panel visibility, Power events, or clean shutdown has not been observed on the Surface, record that check as unverified.
-
-To restore the prior EFI files, re-enter APX, load RAM U-Boot, select **mount internal storage**, and run:
-
-```sh
-python3 appliance/install/internal-efi-pc.py restore --backup "$BACKUP"
-```
-
-Wait for verification and unmount before leaving USB disk mode. The restore uses the saved hashes and original absences. It must refuse unknown changes rather than delete unrelated files.
-
-The existing `recovery-pc.sh restore` restores `extlinux.conf`, not the EFI chain. Changing its `DEFAULT` affects RAM U-Boot boots only.
-
-The remaining sections describe the original full-image installation and RAM U-Boot recovery path.
-
-## Check the requirements
+- **Every cold start needs the PC and a USB cable.** The Surface's own firmware does not start this OS. After each full power-off you load a boot loader over USB, which takes about a minute. The Surface can stay on; its screen turns off by itself. The developer's device boots without a cable, but that setup [cannot be reproduced from this repository](internal-efi.md).
+- **Installing Nura erases Windows RT.** RT-monitor itself never formats or repartitions the Surface.
+- **The boot data comes from one device.** `bootloader/surface-rt.bct` describes the memory of the developer's Surface. A unit with different memory chips may not start U-Boot with it. It is only loaded into RAM, so a power-off undoes it.
+- **What was tested:** the build from an empty Ubuntu 26.04 system, and the installer against the boot partition of the official Nura image `20261217-1755`. The hardware runs an earlier build of the same OS with slightly different package versions. This exact path has not yet been completed on a second Surface. Please [report](https://github.com/ChiThang-50Cent/RT-monitor/issues) how it goes.
 
 You need this hardware:
 
-- A Microsoft Surface RT with Nura on the eMMC. Partition 1 is the vfat boot partition (label `pmOS_boot`) and partition 2 is the ext4 root. Nura must have the user `user` with `sudo`, and `sshd` running.
-- A USB ethernet adapter for the Surface. The tested adapter is `35b5:3500`.
-- A USB A-to-A cable for APX recovery mode.
-- A PC with an NVIDIA GPU, a free wired ethernet port, and an ethernet cable to the adapter.
+- A Microsoft Surface RT, the first model with Tegra 3. Surface 2 does not work.
+- A USB ethernet adapter that Linux supports, and an ethernet cable to the PC. The tested adapter is `35b5:3500`.
+- A USB A-to-A cable.
+- A PC with an NVIDIA GPU, a free wired ethernet port, and about 25 GB of free disk space.
 
-The PC needs this software. The tested PC runs Ubuntu 26.04.
-
-- GNOME on Wayland. The sender uses the Mutter ScreenCast `RecordVirtual` API.
-- PipeWire, GStreamer with `nvh264enc`, and system Python 3 with PyGObject.
-- A C compiler, `pkg-config`, and the PipeWire and SPA development headers to build the host cursor helper. On Ubuntu these are provided by `build-essential`, `pkg-config`, `libpipewire-0.3-dev`, and `libspa-0.2-dev`.
-- NetworkManager, Docker (your user in the `docker` group), `git`, `curl`, and `udisksctl`.
-- Read and write access to the APX USB device (`0955:7130`) without `sudo`. On the tested PC, the user is in the `plugdev` group.
-
-## 1. Clone the repository
-
-The user service expects the checkout at `~/code/sureface`.
+The PC runs GNOME on Wayland. The tested system is Ubuntu 26.04 on x86-64; the build scripts use its package names. Install the tools:
 
 ```sh
-git clone https://github.com/ChiThang-50Cent/RT-monitor.git ~/code/sureface
-cd ~/code/sureface
+sudo apt install git curl docker.io build-essential pkg-config zstd cpio kmod \
+	libssl-dev libdw1t64 libxml2-16 python3-dev python3-setuptools python3-venv \
+	libpipewire-0.3-dev libspa-0.2-dev python3-gi gir1.2-gst-plugins-base-1.0 \
+	gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base \
+	gstreamer1.0-plugins-bad usbutils
+sudo usermod -aG docker,plugdev "$USER"
 ```
 
-## 2. Connect the PC and the Surface
-
-1. Plug the USB ethernet adapter into the Surface and connect it to the PC's wired port.
-2. On the PC, share the wired connection. NetworkManager then gives the PC the address `10.42.0.1/24`:
-
-	```sh
-	nmcli connection modify "Wired connection 1" ipv4.method shared
-	nmcli connection up "Wired connection 1"
-	```
-
-3. On Nura, give the adapter the static address `10.42.0.2/24`.
-4. On the PC, check the link:
-
-	```sh
-	ping -c 3 10.42.0.2
-	```
-
-## 3. Set up SSH
-
-The sender and every script log in with the key `~/.ssh/surface_omp` and trust only the host key in `surface-known-hosts`.
+Log out and back in. Then check that GStreamer finds the NVIDIA encoder:
 
 ```sh
-ssh-keygen -t ed25519 -f ~/.ssh/surface_omp -N ''
-ssh-copy-id -i ~/.ssh/surface_omp.pub user@10.42.0.2
-ssh-keyscan -t ed25519 10.42.0.2 > surface-known-hosts
-ssh -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts -o StrictHostKeyChecking=yes user@10.42.0.2 true
+GST_REGISTRY=/dev/null gst-inspect-1.0 nvh264enc | head -3
 ```
 
-The last command must exit without a prompt. The appliance OS later reuses this same host key, so `surface-known-hosts` stays valid.
+## 1. Prepare the PC
 
-## 4. Start the display sender
-
-Build the host cursor helper. Then copy the complete receiver to Nura and start the PC service. Update both endpoints together.
+Clone the repository to any directory and run the preparation script:
 
 ```sh
-sh surface-gud/build-cursor-capture.sh
-scp -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
-	surface-gud/display_receiver.py surface-gud/surface_xv.py surface-gud/surface_protocol.py surface-gud/surface_power.py \
-	surface-gud/surface_cursor.py surface-gud/surface_admission.py \
-	user@10.42.0.2:/home/user/
-install -Dm644 surface-gud/surface-display.service ~/.config/systemd/user/surface-display.service
-systemctl --user daemon-reload
-systemctl --user enable --now surface-display.service
+git clone https://github.com/ChiThang-50Cent/RT-monitor.git
+cd RT-monitor
+appliance/prepare.sh
 ```
 
-GNOME now shows a 1366x768 monitor, and the Surface shows it. The service log prints a `receiver batch` line every 100 frames:
+It downloads the pinned kernel source, compiler, boot tools, and Alpine packages, about 2.5 GB, and builds the U-Boot boot loader. It does not need `sudo` and does not touch the Surface. If a download fails, run it again.
+
+If it reports that a package `was replaced on the Alpine mirror`, Alpine has published a newer build within the same stable release. Pin the current versions and continue:
 
 ```sh
-journalctl --user -u surface-display.service -f
+appliance/lock.sh --refresh
 ```
 
-## 5. Build the RAM U-Boot
+## 2. Load U-Boot on the Surface
 
-For the original recovery path, the PC loads U-Boot into the Surface's RAM through APX after each power loss. An installed and physically accepted internal EFI release uses its separate Power-only startup path.
+You repeat this step after every full power-off.
 
-1. Install the ARM toolchain and the USB library for the exploit script:
-
-	```sh
-	sudo apt install gcc-arm-none-eabi
-	python3 -m venv .venv
-	.venv/bin/pip install pyusb
-	```
-
-2. Clone the loader tools at the tested commit:
-
-	```sh
-	git clone https://github.com/tofurky/tegra30_debrick.git
-	git -C tegra30_debrick checkout 7b43567
-	git -C tegra30_debrick submodule update --init
-	```
-
-3. Build U-Boot with the boot menu patch:
-
-	```sh
-	git clone https://github.com/u-boot/u-boot.git
-	cd u-boot
-	git checkout 55084065
-	git apply ../bootloader/u-boot-bootmenu.patch
-	CROSS_COMPILE=arm-none-eabi- make surface-rt_defconfig
-	CROSS_COMPILE=arm-none-eabi- make
-	cd ..
-	```
-
-4. Compare the hash with the one that `appliance/load-uboot.sh` expects:
-
-	```sh
-	sha256sum u-boot/u-boot-dtb-tegra.bin
-	grep UBOOT_SHA256= appliance/load-uboot.sh
-	```
-
-	The tested build is `269262c1…`. If your hash differs, put your hash in `UBOOT_SHA256` in `appliance/load-uboot.sh`.
-
-5. Test the loader. Shut down Nura, then hold **Power** and **Volume Up** until the Surface enters APX mode. Connect the Surface's USB port to the PC with the A-to-A cable. Then run:
+1. With the Surface fully off, hold **Volume Up**, press **Power** for about 2 seconds, release Power, then release Volume Up about 2 seconds later. The panel stays black. This is APX mode.
+2. Connect the Surface's USB port to the PC with the A-to-A cable.
+3. Load U-Boot:
 
 	```sh
 	lsusb -d 0955:7130
 	appliance/load-uboot.sh
 	```
 
-	The script prints `U-Boot started`, and the Surface shows the U-Boot boot menu. Use the volume buttons to move and the power button to select. Select **boot Linux from internal storage** to start Nura again.
+	`lsusb` must show the device. The script prints `U-Boot started`, and the Surface shows a boot menu. Use the volume buttons to move and the power button to select.
+
+U-Boot runs from memory. Nothing on the Surface has changed yet.
 
 > [!WARNING]
-> Run `load-uboot.sh` only while the Surface is in APX mode. If an `nvflash` call reaches the boot ROM before the exploit runs, the boot ROM stops answering until you enter APX mode again.
+> Run `load-uboot.sh` only while the Surface is in APX mode. If `lsusb` shows the device and it vanishes after about 5 seconds, power off fully and start again.
 
-## 6. Prepare the kernel build inputs
+If the script reports a checksum mismatch, your compiler produced a different binary than the tested one. Use the versions from Ubuntu 26.04.
 
-`appliance/build-kernel.sh` builds without `sudo`. It reads its tools from `~/.cache/surface-kbuild` and `build-deps/root`. These commands reconstruct how the tested PC was set up. Nobody has re-run them from scratch.
+## 3. Install Nura on the Surface
 
-1. Download the pinned kernel source and the LLVM toolchain:
+Skip this step if the Surface already runs Nura from its internal storage.
 
-	```sh
-	mkdir -p ~/.cache/surface-kbuild
-	cd ~/.cache/surface-kbuild
-	curl -sSfL -o linux-grate.tar.gz \
-		https://codeberg.org/libre-tegra/linux/archive/bfffc6d6656e87f3de3aa4c09d852849081ef088.tar.gz
-	curl -sSfL https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-Linux-X64.tar.xz | tar xJ
-	```
+Follow the [Nura page for the Surface RT](https://wiki.nura.eco/wiki/Microsoft_Surface_RT_(microsoft-surface-rt)). The boot menu entry **mount internal storage** from step 2 exposes the internal storage to the PC as a USB disk, so you can write a `microsoft-surface-rt` image to it as the [Tegra page](https://wiki.nura.eco/wiki/Nvidia_Tegra_armv7_(nvidia-tegra-armv7)) describes. This erases Windows RT. Check the disk name twice before you write.
 
-	`build-kernel.sh` checks the tarball's SHA-512 before it builds.
+Then select **boot Linux from internal storage** in the boot menu. RT-monitor needs this from Nura:
 
-2. Extract `pahole` into `pahole-root`:
+- the user `user` with `sudo`, which the official images have;
+- partition 1 as the FAT boot partition, mounted at `/boot`;
+- an SSH server. Log in on the Surface and start it:
 
 	```sh
-	apt download pahole libdwarves1
-	for d in pahole_*.deb libdwarves1_*.deb; do dpkg -x "$d" pahole-root; done
+	sudo systemctl enable --now sshd
 	```
 
-3. If `LLVM-22.1.8-Linux-X64/bin/clang` cannot find `libxml2.so.2`, link it to the system library:
+## 4. Connect the PC and the Surface
+
+The Surface has one USB port. Unplug the A-to-A cable, plug in the ethernet adapter, and connect it to the PC.
+
+1. On the PC, find the name of the wired connection and share it. The PC then has the address `10.42.0.1`:
 
 	```sh
-	mkdir -p shimlib
-	ln -s /usr/lib/x86_64-linux-gnu/libxml2.so.16 shimlib/libxml2.so.2
+	nmcli connection show
+	nmcli connection modify "Wired connection 1" ipv4.method shared
+	nmcli connection up "Wired connection 1"
 	```
 
-4. Extract the host build tools into `build-deps/root` in the repository:
+2. On the Surface, set the address `10.42.0.2`:
 
 	```sh
-	cd ~/code/sureface
-	mkdir -p build-deps && cd build-deps
-	apt download bc bison flex m4 libelf-dev libzstd-dev
-	for d in *.deb; do dpkg -x "$d" root; done
-	ln -sf /usr/lib/x86_64-linux-gnu/libelf.so.1 root/usr/lib/x86_64-linux-gnu/libelf.so.1
-	ln -sf /usr/lib/x86_64-linux-gnu/libzstd.so.1 root/usr/lib/x86_64-linux-gnu/libzstd.so.1
-	cd ..
+	sudo nmcli connection add type ethernet ifname eth0 con-name rt-monitor \
+		ipv4.method manual ipv4.addresses 10.42.0.2/24 ipv4.gateway 10.42.0.1
+	sudo nmcli connection up rt-monitor
 	```
 
-## 7. Build the appliance OS
+3. On the PC, run `ping -c 3 10.42.0.2`.
 
-1. Download the Alpine packages that `appliance/packages.lock` lists:
+RT-monitor uses these two addresses throughout. They are private to this cable.
 
-	```sh
-	appliance/lock.sh
-	```
+## 5. Set up SSH
 
-	> [!NOTE]
-	> `lock.sh` fetches the committed versions, checks cached SHA-256 values, and verifies Alpine signatures. If `packages.txt` adds a package, it resolves that addition and its dependencies in scratch with every existing version constrained, then appends their actual downloaded hashes to the lock. It never refreshes existing pins. Review dependency changes before building. Old edge pins may disappear upstream, so preserve the verified cache.
-
-2. Build the kernel, the root filesystem, the initramfs, and the release bundle:
-
-	```sh
-	appliance/build.sh
-	```
-
-	The last line names the release, for example `published /home/you/surface-releases/6258b2a5368a`. The rest of this guide calls that ID `<id>`. Later builds skip the kernel when its inputs have not changed. A rootfs-only rebuild takes about 10 seconds.
-
-For a rootfs-only rebuild with the retained kernel output, run:
+The PC logs in with its own key and accepts only your Surface's host key:
 
 ```sh
-appliance/build-rootfs.sh "$HOME/.cache/surface-appliance/out"
+ssh-keygen -t ed25519 -f ~/.ssh/surface_omp -N ''
+ssh-copy-id -i ~/.ssh/surface_omp.pub user@10.42.0.2
+ssh-keyscan -t ed25519 10.42.0.2 > surface-known-hosts
+alias surface='ssh -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts -o StrictHostKeyChecking=yes user@10.42.0.2'
+surface true
 ```
 
-Before installation, check the actual ARM payload in each image:
+The last command must finish without a question. The new OS takes over this host key, so `surface-known-hosts` stays valid. Git ignores the file.
+
+## 6. Build the OS
 
 ```sh
-python3 -m unittest discover -s tests -p 'test_wifi.py'
-python3 -m unittest discover -s tests -p 'test_internal_efi.py'
-python3 tests/check_wifi_image.py --rootfs "$HOME/.cache/surface-appliance/out/rootfs.squashfs"
-python3 tests/check_wifi_image.py --bundle "$BUNDLE" \
-	--base "$HOME/surface-releases/6258b2a5368a/rootfs.squashfs"
+appliance/build.sh
 ```
 
-The checker uses Docker, proot, and QEMU to execute the real ARM supplicant, control client, and DHCP utility against the extracted image or merged base and extension. It checks transitive ELF dependencies, firmware bytes and decompression, the license, module presence, package inventory integrity, and absence of configured PSKs. Its size output does not replace the installer's free-space preflight or 15 MiB reserve. These checks do not prove SDIO initialization, association, DHCP, or SSH on the Surface.
+The first run compiles a kernel, which took about 11 minutes on the tested PC. Later runs skip it. The last line names the release, for example `published /home/you/surface-releases/0123456789ab`. Below, `<id>` stands for that last part.
+
+## 7. Copy the OS to the Surface
+
+```sh
+surface mkdir -p appliance-release
+scp -r -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
+	~/surface-releases/<id> user@10.42.0.2:appliance-release/
+ssh -t -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts user@10.42.0.2 \
+	sudo sh appliance-release/<id>/surface-install.sh appliance-release/<id>
+```
+
+Enter the Nura password when `sudo` asks. The installer refuses to run on anything but a Surface RT. It adds files to the boot partition and does not change Nura's. The output ends like this:
+
+```text
+staged appliance-<id>; Nura boot files unchanged
+on the PC, set BOOT_UUID=1234-ABCD in device.conf
+DEFAULT surface-rt
+LABEL surface-rt
+LABEL appliance-<id>
+```
+
+Create `device.conf` on the PC with the value that *your* Surface printed. The PC scripts find the Surface's disk only by this value:
+
+```sh
+cp device.conf.example device.conf
+"${EDITOR:-nano}" device.conf
+```
+
+## 8. Start the OS
+
+1. On the Surface, run `sudo poweroff`. Never cut the power while Nura runs.
+2. [Load U-Boot](#2-load-u-boot-on-the-surface) and select **mount internal storage**.
+3. On the PC, make the new OS the default:
+
+	```sh
+	appliance/recovery-pc.sh status
+	appliance/recovery-pc.sh select <id>
+	```
+
+	`select` prints `DEFAULT appliance-<id>`.
+
+4. Press a button on the Surface to leave the disk mode, then select **boot Linux from internal storage**.
+5. When the screen shows **Surface RT display**, replace the A-to-A cable with the ethernet adapter.
+6. Check the result:
+
+	```sh
+	appliance/verify-boot.sh <id>
+	```
+
+	The last line is `result: PASS`.
+
+If the OS does not start, follow [Recover when the appliance does not boot](operate.md#recover-when-the-appliance-does-not-boot).
+
+## 9. Start the second monitor
+
+```sh
+sh surface-gud/build-cursor-capture.sh
+surface-gud/install-service.sh
+```
+
+GNOME shows a new 1366x768 monitor within a few seconds, and the Surface displays it. The service starts with your desktop session. If you move the checkout, run `install-service.sh` again.
+
+If no monitor appears, read the log:
+
+```sh
+journalctl --user -u surface-display.service -f
+```
+
+Daily use, updates, and recovery are in [Use and maintain RT-monitor](operate.md).
 
 ## Provision optional Wi-Fi debugging
 
@@ -305,7 +221,7 @@ Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wi
 
 	The helper derives the PSK without writing the passphrase or printing either secret. The resulting PSK is password-equivalent. Do not put it in Git, command arguments, a release directory, or a bug report.
 
-2. After separately authorizing installation and verifying the Surface boot partition by UUID `17C0-8631`, set `BOOT` to its mounted root. Do not use partition 2, a guessed device, or an unverified mount. Copy the configuration as an explicit owner action:
+2. After separately authorizing installation and verifying the Surface boot partition by the `BOOT_UUID` in `device.conf`, set `BOOT` to its mounted root. Do not use partition 2, a guessed device, or an unverified mount. Copy the configuration as an explicit owner action:
 
 	```sh
 	sudo install -d -m 0700 "$BOOT/appliance/identity"
@@ -316,62 +232,6 @@ Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wi
 
 	The image builder and bundle installer do not perform this step. FAT does not enforce per-file modes or encrypt secrets. The initramfs mounts the boot volume root-only with `fmask=0177,dmask=0077`, and the service copies the config into root-only `/run/surface-wifi` with mode `0600`.
 
-3. Install the checked image through the applicable existing procedure, then follow [Connect over built-in Wi-Fi](operate.md#connect-over-built-in-wi-fi). Without a configuration, Wi-Fi stays disabled. An absent device, unavailable AP, or bad credentials cannot delay SSH or the display runlevel.
+3. Install the image as described above, then follow [Connect over built-in Wi-Fi](operate.md#connect-over-built-in-wi-fi). Without a configuration, Wi-Fi stays disabled. An absent device, unavailable AP, or bad credentials cannot delay SSH or the display runlevel.
 
 Hardware Wi-Fi remains unverified until a separately authorized Surface boot proves firmware load, association, DHCP, pinned SSH without USB Ethernet, reconnect, and cold-boot recovery. Building an image does not establish any of those results.
-
-
-## 8. Stage the release on Nura
-
-Staging copies the release to the boot partition and adds a boot entry. Nura stays the default.
-
-```sh
-ssh -T -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts user@10.42.0.2 \
-	mkdir -p /home/user/appliance-release
-scp -r -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
-	~/surface-releases/<id> user@10.42.0.2:/home/user/appliance-release/
-ssh -t -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts user@10.42.0.2 \
-	'cd /home/user/appliance-release/<id> && sha256sum -c SHA256SUMS && sudo sh ./surface-install.sh .'
-```
-
-Enter the Nura password when `sudo` asks. The output ends like this:
-
-```text
-staged appliance-<id>; Nura boot files unchanged
-DEFAULT surface-rt
-LABEL surface-rt
-LABEL appliance-<id>
-```
-
-The first install also saves the original `extlinux.conf` and copies the SSH host key and `authorized_keys` to the boot partition. The appliance loads them at boot.
-
-## 9. Boot the appliance for the first time
-
-1. Shut down Nura:
-
-	```sh
-	ssh -t -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts user@10.42.0.2 sudo poweroff
-	```
-
-2. Enter APX mode, connect the A-to-A cable, and run `appliance/load-uboot.sh`.
-3. In the boot menu, select **mount internal storage**. The PC now sees the eMMC as a USB disk.
-4. Make the appliance the default boot entry:
-
-	```sh
-	appliance/recovery-pc.sh status
-	appliance/recovery-pc.sh select <id>
-	```
-
-	`status` must show `recovery copy present`. `select` prints `DEFAULT appliance-<id>`.
-
-5. Press a button on the Surface to leave the USB disk mode. Then select **boot Linux from internal storage**.
-6. Wait for the screen to show **Surface RT display**. Unplug the A-to-A cable and plug in the ethernet adapter.
-7. Check the boot:
-
-	```sh
-	appliance/verify-boot.sh <id>
-	```
-
-	The last line is `result: PASS`. Within a few seconds, the sender connects and the Surface shows your second monitor.
-
-If the appliance does not boot, follow [Recover when the appliance does not boot](operate.md#recover-when-the-appliance-does-not-boot).

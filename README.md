@@ -2,7 +2,9 @@
 
 RT-monitor turns a Microsoft Surface RT (NVIDIA Tegra 3) into a second monitor for a Linux PC. The PC adds a 1366x768 virtual monitor to the GNOME desktop, encodes it as H.264 on the NVIDIA GPU, and sends it over a direct ethernet link. The Surface decodes each frame on the Tegra video decoder and shows it at the panel's native resolution.
 
-The Surface boots a minimal appliance OS built from this repository. That OS runs no desktop, only SSH, Xorg, and the receiver. postmarketOS (called Nura here) stays installed as a fallback and recovery OS.
+The Surface boots a minimal appliance OS built from this repository. That OS runs no desktop, only SSH, Xorg, and the receiver. Nura (formerly postmarketOS) stays installed as a fallback and recovery OS.
+
+**Want to try it?** You need a Surface RT, a USB ethernet adapter, a USB A-to-A cable, and a GNOME PC with an NVIDIA GPU. Read [Before you start](docs/install.md#before-you-start) first: each cold start needs the PC and the cable.
 
 ```mermaid
 flowchart LR
@@ -27,14 +29,16 @@ These numbers come from `lab/` runs on the appliance OS:
 | Capture to visible on the Surface, median and p95 | 80 ms and 99 ms |
 | Decoded frames identical to the stock decoder | 300 of 300 |
 
-The panel refreshes at 61.78 Hz, not 60 Hz. At 30 frames per second, about 6% of video frames wait 3 vblanks instead of 2, so video motion is not perfectly even. The current sender captures cursor metadata separately and sends it over a second pinned SSH connection. The Surface draws the cursor above keyed video without copying decoded pixels. Cursor movement no longer waits for video admission, decoding, or the presentation queue. Update both endpoints and build the host cursor helper before using this path.
+The panel refreshes at 61.78 Hz, not 60 Hz. At 30 frames per second, about 6% of video frames wait 3 vblanks instead of 2, so video motion is not perfectly even. When nothing on the monitor changes for 2 seconds, the sender drops to 5 frames per second. In 20-second samples on the device, the receiver then used about 19% of one core, down from 63% when it repeated the image at 30 frames per second.
+
+The current sender captures cursor metadata separately and sends it over a second pinned SSH connection. The Surface draws the cursor above keyed video without copying decoded pixels. Cursor movement no longer waits for video admission, decoding, or the presentation queue. Update both endpoints and build the host cursor helper before using this path.
 
 ## Limits
 
-- The Surface runs internal EFI release `16e87bd88729a4fc5393e3a5`, confirmed over pinned SSH. A Power-only cold boot reaches the display in about 33 seconds, timed by the owner. It took about 169 seconds before `surface-boot.efi` replaced the slow EFI shell. The [internal EFI installer](docs/install.md#install-internal-efi) changes files on the boot filesystem, not SPI or eMMC hardware boot partitions. Keep the rescue USB and APX recovery assets.
-- The Surface has one USB port. APX recovery uses the A-to-A cable; normal internal EFI boot and streaming leave the ethernet adapter connected.
-- Speakers, microphone, and cameras do not work on the appliance. Touch input is not forwarded to the PC. The idle screen uses touch only for its own network diagnostics and recovery buttons; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Built-in Wi-Fi is available as an optional image configuration for [LAN-local SSH debugging](docs/install.md#provision-optional-wi-fi-debugging), but association and cold-boot operation on the Surface remain unverified.
-- Scripts hard-code this device: boot partition UUID `17C0-8631`, SSH host key in `surface-known-hosts`, IP addresses `10.42.0.1` and `10.42.0.2`, and user `user` with UID 10000.
+- Each cold start needs the PC: you load U-Boot over the A-to-A cable, then the Surface boots from its internal storage. The developer's own device starts with the Power button alone, in about 33 seconds, through an [internal EFI boot chain](docs/internal-efi.md) that cannot be rebuilt from this repository.
+- The Surface has one USB port, so the A-to-A cable and the ethernet adapter take turns.
+- Speakers, microphone, and cameras do not work on the appliance. Touch input is not forwarded to the PC. The idle screen uses touch only for its own network diagnostics and recovery buttons; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Built-in Wi-Fi is available as an optional image configuration for [LAN-local SSH debugging](docs/install.md#provision-optional-wi-fi-debugging).
+- The PC and the Surface use the fixed private addresses `10.42.0.1` and `10.42.0.2`, and the Surface user is `user` with UID 10000. Settings of one particular Surface are in `device.conf` and `surface-known-hosts`, which Git ignores.
 
 ## Repository layout
 
@@ -43,12 +47,12 @@ The panel refreshes at 61.78 Hz, not 60 Hz. At 30 frames per second, about 6% of
 | `surface-gud/` | PC sender, Surface receiver, Xv presenter, the PC user service, and the audio tunnel |
 | `appliance/` | Build, install, boot-select, recovery, and verification scripts for the appliance OS |
 | `appliance/overlay/` | Files copied over the Alpine root filesystem |
-| `bootloader/` | Boot configuration table (BCT) for this Surface and the U-Boot boot menu patch |
+| `bootloader/` | Boot configuration table (BCT), U-Boot configuration, and the boot menu patch |
 | `tegra-vde-cache-sync/` | Kernel patch that skips a redundant cache sync in the Tegra video decoder |
 | `lab/` | Latency, replay, and checksum tests |
 | `surface-kernel.config` | Kernel configuration, identical to the one Nura runs |
 
-Git ignores `nura/` (postmarketOS images and device backups), `u-boot/`, `tegra30_debrick/`, `build-deps/`, and `.venv/`. See the install guide for how to set them up.
+`appliance/prepare.sh` creates `u-boot/`, `tegra30_debrick/`, `build-deps/`, and `.venv/`, which Git ignores. `nura/` holds the developer's images and device backups; you do not need it.
 
 ## Documentation
 

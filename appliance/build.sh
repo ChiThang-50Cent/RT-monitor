@@ -6,6 +6,7 @@ HERE=$(dirname "$(realpath "$0")")
 REPO=$(dirname "$HERE")
 OUT=$(realpath -m "${1:-$HOME/.cache/surface-appliance/out}")
 RELEASES=$HOME/surface-releases
+[ -s "$REPO/surface-known-hosts" ] || { echo "surface-known-hosts missing; see 'Set up SSH' in docs/install.md" >&2; exit 1; }
 
 "$HERE/build-kernel.sh" "$OUT"
 "$HERE/build-rootfs.sh" "$OUT"

@@ -621,10 +621,10 @@ cycle.
 
 | Artifact | Where |
 | --- | --- |
-| Read-only host observation transcript (lsusb, ip, ssh, journal, sandbox/`/dev`, group state) | [`docs/agent-history/SF-001/host-observations-2026-11-29.md`](docs/agent-history/SF-001/host-observations-2026-11-29.md) |
-| Independent RCM-chain verification (full report) | [`docs/agent-history/SF-001/verify-rcm-path.md`](docs/agent-history/SF-001/verify-rcm-path.md) |
-| Independent gadget/DT/VBUS verification (full report) | [`docs/agent-history/SF-001/verify-gadget-dt.md`](docs/agent-history/SF-001/verify-gadget-dt.md) |
-| A-A cable connected, Surface off: USB, VBUS-indicator, ARP/Wi-Fi and host-capability transcript | [`docs/agent-history/SF-001/host-observations-2026-11-30.md`](docs/agent-history/SF-001/host-observations-2026-11-30.md) |
+| Read-only host observation transcript (lsusb, ip, ssh, journal, sandbox/`/dev`, group state) | [`docs/agent-history/SF-001/host-observations-2026-11-29.md`](host-observations-2026-11-29.md) |
+| Independent RCM-chain verification (full report) | [`docs/agent-history/SF-001/verify-rcm-path.md`](verify-rcm-path.md) |
+| Independent gadget/DT/VBUS verification (full report) | [`docs/agent-history/SF-001/verify-gadget-dt.md`](verify-gadget-dt.md) |
+| A-A cable connected, Surface off: USB, VBUS-indicator, ARP/Wi-Fi and host-capability transcript | [`docs/agent-history/SF-001/host-observations-2026-11-30.md`](host-observations-2026-11-30.md) |
 | Kernel source extracts used for Q3–Q5 | `$HOME/.cache/surface-kbuild/linux-grate.tar.gz` (read-only extraction under `/tmp/sf-kern`; no repo change) |
 | U-Boot board env / config / enterrcm / fastboot table | `u-boot/board/microsoft/surface-rt/surface-rt.env`, `u-boot/.config`, `u-boot/arch/arm/mach-tegra/cmd_enterrcm.c`, `u-boot/drivers/fastboot/fb_command.c` |
 | Installed-bundle inventory and hashes | `~/surface-releases/internal-efi/406ba1402f888dcd70fff83c/manifest.json`, `~/surface-releases/6258b2a5368a/SHA256SUMS` |
