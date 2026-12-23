@@ -151,6 +151,7 @@ class RebootRcmTests(unittest.TestCase):
         self.assertEqual(self.run_main(), 2)
         self.assertEqual(self.parsed_events()[0]['vanished'], 1)
 
+    @unittest.skipIf(os.geteuid() == 0, 'root owns every file it creates')
     def test_refuses_a_lock_not_owned_by_root(self):
         self.base_command()
         # The fixture file is owned by the test user; the production helper

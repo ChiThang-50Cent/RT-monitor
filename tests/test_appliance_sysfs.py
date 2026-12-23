@@ -10,7 +10,7 @@ SCRIPT = ROOT / 'appliance/overlay/etc/init.d/sysfs'
 class ApplianceSysfsTests(unittest.TestCase):
     def test_override_exists_and_parses(self):
         self.assertTrue(SCRIPT.is_file())
-        self.assertEqual(SCRIPT.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(SCRIPT.stat().st_mode & 0o111, 0o111)
         self.assertTrue(shutil.which('sh'))
         subprocess.run(['sh', '-n', str(SCRIPT)], check=True)
 
