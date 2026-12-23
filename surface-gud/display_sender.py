@@ -34,6 +34,11 @@ CREDITS = 3
 PROBE_INTERVAL = 2
 # A virtual monitor outlives a lost receiver this long, so cable glitches keep window layout.
 GRACE = 15
+# After this many repeats of an unchanged image (2 s, enough for its quality to settle) the
+# sender drops to one frame per KEEPALIVE seconds until the next capture arrives. A lost TCP
+# segment is noticed only through later ones, so at 1 s a loss stalled the stream for 0.7 s.
+SETTLE_FRAMES = 2 * FPS
+KEEPALIVE = 0.2
 
 
 def log(text):
@@ -198,7 +203,7 @@ class VirtualDisplay:
             f"! video/x-raw,width={WIDTH},height={HEIGHT} "
             "! videoconvert ! video/x-raw,format=NV12 "
             "! appsink name=latest max-buffers=1 drop=true enable-last-sample=true "
-            "sync=false wait-on-eos=false")
+            "emit-signals=true sync=false wait-on-eos=false")
         self.pipeline.use_clock(Gst.SystemClock.obtain())
         gst_bus = self.pipeline.get_bus()
         gst_bus.add_signal_watch()
@@ -247,6 +252,8 @@ class Connection:
         self.error = None
         self.ready = False
         self.admitted = 0
+        # When the newest capture that has not been sent yet arrived.
+        self.arrival = None
         self.inputs = deque()
         self.pending = {}
         self.next_ack = 0
@@ -340,7 +347,7 @@ class Connection:
                                             f"max={ordered[-1]:.1f}")
                                 log(f"visible ACK: frames={self.next_ack} fps={100/elapsed:.2f} "
                                     f"payload-mbps={payload_bytes*8/elapsed/1e6:.2f} "
-                                    f"source-age-upper-ms {stats(ages)} wire-ACK-ms {stats(wires)}")
+                                    f"capture-ACK-ms {stats(ages)} wire-ACK-ms {stats(wires)}")
                                 ages.clear()
                                 wires.clear()
                                 payload_bytes = 0
@@ -353,25 +360,37 @@ class Connection:
         except Exception as error:
             self.fail(error)
 
+    def captured(self, sink):
+        with self.cv:
+            self.arrival = time.monotonic()
+            self.cv.notify_all()
+        return Gst.FlowReturn.OK
+
     def feed(self):
         latest = self.capture.get_by_name("latest")
         source = self.encoder.get_by_name("raw")
         capture_caps = None
         period = 1 / FPS
         next_frame = time.monotonic()
+        unchanged = 0
+        handler = latest.connect("new-sample", self.captured)
         try:
             while not self.done.is_set() and not self.stopping.is_set():
                 with self.cv:
                     while True:
                         self.check()
                         delay = next_frame - time.monotonic()
+                        if unchanged >= SETTLE_FRAMES and self.arrival is None:
+                            delay += KEEPALIVE - period
                         if self.admitted < CREDITS and delay <= 0:
                             break
                         self.cv.wait(min(0.2, delay) if delay > 0 else 0.2)
                     # Reserve BEFORE pulling/pushing, including all internal NVENC buffers.
                     self.admitted += 1
+                    arrival, self.arrival = self.arrival, None
                 sample = latest.emit("try-pull-sample", 0)
                 fresh = sample is not None
+                unchanged = 0 if fresh else unchanged + 1
                 if sample is None:
                     sample = latest.get_property("last-sample")
                 if sample is None:
@@ -385,15 +404,8 @@ class Connection:
                     raise OSError("capture has no clock")
                 host_now = time.monotonic()
                 running_now = clock.get_time() - self.capture.get_base_time()
-                source_time = None
-                if fresh:
-                    running = sample.get_segment().to_running_time(Gst.Format.TIME, original.pts)
-                    if running == Gst.CLOCK_TIME_NONE:
-                        raise OSError("capture has no correlated source timestamp")
-                    age = (running_now - running) / Gst.SECOND
-                    if age < -0.05:
-                        raise OSError("capture timestamp is ahead of its clock")
-                    source_time = host_now - max(0, age)
+                # Mutter's buffer timestamps do not advance, so age counts from arrival here.
+                source_time = arrival if fresh else None
                 actual_caps = sample.get_caps()
                 if capture_caps is None:
                     capture_caps = actual_caps.copy()
@@ -425,6 +437,8 @@ class Connection:
                     next_frame = now + period
         except Exception as error:
             self.fail(error)
+        finally:
+            latest.disconnect(handler)
 
     def send(self, data, deadline):
         view = memoryview(data)
@@ -464,7 +478,9 @@ class Connection:
                 "max-bytes=0 max-time=0 "
                 "! nvh264enc cabac=false bframes=0 rc-lookahead=0 weighted-pred=false "
                 "zerolatency=true tune=ultra-low-latency preset=p4 rc-mode=cbr bitrate=12000 "
-                "vbv-buffer-size=400 repeat-sequence-header=true "
+                # Lossless transport and one encoder per connection need no periodic intra frame;
+                # each one visibly blurs a still image until its quality recovers.
+                "vbv-buffer-size=400 repeat-sequence-header=true gop-size=-1 "
                 "! video/x-h264,profile=baseline,stream-format=byte-stream,alignment=au "
                 "! appsink name=encoded max-buffers=1 drop=false sync=false wait-on-eos=false")
             self.encoder.use_clock(self.capture.get_clock())
@@ -567,6 +583,18 @@ def main():
            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus GST_REGISTRY_UPDATE=no "
            "exec /usr/bin/python3 /home/user/display_receiver.py"]
 
+    def locked():
+        """GNOME refuses new virtual monitors exactly while its lock screen is active."""
+        try:
+            return bus.call_sync("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
+                                 "org.gnome.ScreenSaver", "GetActive", None,
+                                 GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NONE,
+                                 2000, None).unpack()[0]
+        except GLib.Error as error:
+            # Without GNOME Shell there is no virtual monitor either.
+            log(f"lock state unavailable: {error}")
+            return True
+
     def reachable():
         try:
             socket.create_connection((host, 22), timeout=1).close()
@@ -592,7 +620,9 @@ def main():
                     log(f"receiver absent for {GRACE} s; removing virtual display")
                     display.close()
                     display = lost = None
-                if reachable():
+                # A receiver started while the PC is locked could only fail, and would keep
+                # waking the Surface's screen.
+                if (display is not None or not locked()) and reachable():
                     try:
                         Connection(ssh, stopping, open_display).run()
                     except Exception as error:
