@@ -57,10 +57,10 @@ The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/release
 git checkout v0.2.0-alpha.1
 mkdir -p releases u-boot
 cd releases
-url=https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.1.0-alpha.1
-curl -fL --remote-name-all "$url"/{SHA256SUMS,rt-monitor-6d9137e98e52.tar,u-boot-dtb-tegra.bin}
+url=https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.2.0-alpha.1
+curl -fL --remote-name-all "$url"/{SHA256SUMS,rt-monitor-887a6233dd69.tar,u-boot-dtb-tegra.bin}
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xf rt-monitor-6d9137e98e52.tar
+tar -xf rt-monitor-887a6233dd69.tar
 mv u-boot-dtb-tegra.bin ../u-boot/
 cd ..
 
@@ -71,7 +71,7 @@ python3 -m venv .venv
 .venv/bin/pip install pyusb
 ```
 
-`sha256sum` must report `OK` for both files. Your `<id>` in the rest of this guide is `6d9137e98e52`.
+`sha256sum` must report `OK` for both files. Your `<id>` in the rest of this guide is `887a6233dd69`.
 
 ### Or prepare to build
 
