@@ -1,12 +1,18 @@
 # Use and maintain RT-monitor
 
-These tasks assume a finished [installation](install.md). Commands run on the PC from the repository root. `<id>` is a release ID such as `6258b2a5368a`.
+These tasks assume a finished [installation](install.md). Commands run on the PC from the repository root. `<id>` is a release ID such as `6d9137e98e52`.
 
-All SSH commands use the same options. To shorten them, define this in your shell:
+Most tasks go through one command:
 
-```sh
-SURFACE="-i $HOME/.ssh/surface_omp -o UserKnownHostsFile=$PWD/surface-known-hosts -o StrictHostKeyChecking=yes"
-```
+| Command | What it does |
+| --- | --- |
+| `./surface status` | Shows the running release, the stored ones, free space, power, and the last confirmed picture |
+| `./surface update` | Installs the newest published release and restarts the Surface |
+| `./surface update <id>` | The same with a release from `releases/` on this PC |
+| `./surface rollback` | Goes back to the other stored release and restarts the Surface |
+| `./surface rescue` | Chooses another release for a Surface that no longer starts |
+| `./surface ssh` | Opens a command line on the Surface, or runs one command there |
+| `./surface setup` | Pairs this PC with the Surface; safe to repeat |
 
 ## Power on the Surface
 
@@ -54,16 +60,13 @@ A loose contact can make the adapter disconnect and reappear several times in a 
 Every current build contains the Wi-Fi service. To use it, [provision its configuration](install.md#provision-optional-wi-fi-debugging) on the boot partition. The WPA-PSK helper does not retrieve saved host passwords. Missing credentials leave Wi-Fi disabled.
 
 1. Find the DHCP lease for `surface-rt` in the AP or router lease table. If the hostname is absent, identify the device by its WLAN MAC address through a root console. Do not assume a fixed address or trust an SSH key discovered by scanning.
-2. Set `WIFI_IP` to that lease and connect with the existing Surface key pin:
+2. Set `WIFI_IP` to that lease and connect:
 
 	```sh
-	ssh -i "$HOME/.ssh/surface_omp" \
-		-o UserKnownHostsFile="$PWD/surface-known-hosts" \
-		-o StrictHostKeyChecking=yes -o HostKeyAlias=10.42.0.2 \
-		user@"$WIFI_IP"
+	ssh -F device/ssh_config -o HostName="$WIFI_IP" surface
 	```
 
-	`HostKeyAlias` reuses the already pinned Ethernet identity. Do not run `ssh-keyscan`, disable host checks, or add an unchecked DHCP-address key.
+	This checks the same pinned host key as over Ethernet. Do not run `ssh-keyscan`, disable host checks, or add an unchecked key.
 
 3. Inspect the addresses and connected routes:
 
@@ -136,7 +139,7 @@ Do not use a forced power cut to shut down Nura. Nura writes to its ext4 partiti
 1. While the appliance runs, make Nura the default boot entry:
 
 	```sh
-	ssh -T $SURFACE user@10.42.0.2 doas /usr/sbin/surface-boot-select nura
+	./surface ssh doas /usr/sbin/surface-boot-select nura
 	```
 
 	The command prints `DEFAULT surface-rt`.
@@ -181,25 +184,50 @@ The restored file has no appliance entries. The release files stay in `/boot/app
 
 ## Update the appliance
 
-For a Surface that starts with the Power button alone, follow [Internal EFI boot](internal-efi.md) instead.
+This works on a Surface that starts with the Power button alone and already runs a release with network updates. Check with `./surface status`: it lists the stored releases, or says that updates are missing. For a Surface that starts through U-Boot, see [Update a Surface that starts through U-Boot](#update-a-surface-that-starts-through-u-boot).
 
-1. Change the code. Files under `appliance/overlay/` change only the root filesystem. `surface-kernel.config` and the kernel patch change the kernel.
-2. Build a new release. The command prints the new `<id>`:
-
-	```sh
-	appliance/build.sh
-	```
-
-3. [Switch to Nura](#switch-to-nura).
-4. Stage the new release as in [Copy the OS to the Surface](install.md#7-copy-the-os-to-the-surface).
-5. [Switch from Nura to the appliance](#switch-from-nura-to-the-appliance) with the new `<id>`.
-6. Check the boot:
+1. Leave the ethernet cable connected and the Surface on its charger.
+2. Install the newest published release:
 
 	```sh
-	appliance/verify-boot.sh <id>
+	./surface update
 	```
 
-`display_receiver.py`, `surface_xv.py`, `surface_protocol.py`, `surface_power.py`, `surface_cursor.py`, and `surface_admission.py` under `surface-gud/` have copies in `appliance/overlay/home/user/`. Update both copies before you build. Rebuild the PC helper with `sh surface-gud/build-cursor-capture.sh` after changing `surface_cursor_capture.c`. Update both endpoints together.
+	To install your own build instead, run `appliance/build.sh` and then `./surface update <id>` with the ID that it prints.
+
+The command sends the release, waits until the Surface has checked its copy, restarts the Surface, and confirms that the new release runs. The second monitor disappears during the restart and returns by itself.
+
+The Surface keeps two releases: the one that ran before the update and the new one. An update deletes older ones, except a release that `extlinux.conf` names. If the update stops halfway, or the cable or power fails, the Surface still starts a complete release. Run the same command again.
+
+To go back to the previous release:
+
+```sh
+./surface rollback
+```
+
+There is no automatic rollback. If the new release does not start, or starts without a network:
+
+1. Load U-Boot over the A-to-A cable as in [Load U-Boot on the Surface](install.md#2-load-u-boot-on-the-surface) and select **mount internal storage**.
+2. Choose the previous release. The first command lists the stored ones:
+
+	```sh
+	./surface rescue
+	./surface rescue <id>
+	```
+
+3. Press a button on the Surface to leave the USB disk mode, power it off, and start it with **Power**.
+
+Updates were tested in an emulator, including damaged transfers, a full partition, and simulated power cuts. They have not run on a Surface yet.
+
+An update replaces the kernel and the OS. It does not change the EFI boot files; those still need the [cable install](internal-efi.md).
+
+## Update a Surface that starts through U-Boot
+
+1. Get a new release: build it with `appliance/build.sh`, or download it.
+2. [Switch to Nura](#switch-to-nura).
+3. Stage the new release as in [Copy the OS to the Surface](install.md#7-copy-the-os-to-the-surface).
+4. [Switch from Nura to the appliance](#switch-from-nura-to-the-appliance) with the new `<id>`.
+5. Check the boot with `appliance/verify-boot.sh <id>`.
 
 Old releases stay on the boot partition. To delete one, run this on Nura:
 
@@ -207,7 +235,13 @@ Old releases stay on the boot partition. To delete one, run this on Nura:
 sudo rm -r /boot/appliance/<old-id>
 ```
 
-Delete only releases that are not the current default and not listed in `/boot/extlinux/extlinux.conf`. On the developer's Surface, also keep `6258b2a5368a` while an extension is installed; the extension does not start without it.
+Delete only releases that are not the current default and not listed in `/boot/extlinux/extlinux.conf`.
+
+## Change the code on the Surface
+
+Files under `appliance/overlay/` change only the root filesystem. `surface-kernel.config` and the kernel patch change the kernel.
+
+`display_receiver.py`, `surface_xv.py`, `surface_protocol.py`, `surface_power.py`, and `surface_cursor.py` under `surface-gud/` have copies in `appliance/overlay/home/user/`. Update both copies before you build. Rebuild the PC helper with `sh surface-gud/build-cursor-capture.sh` after changing `surface_cursor_capture.c`. Update both endpoints together.
 
 ## Check the stream
 
@@ -260,9 +294,9 @@ The `lab/` scripts stop `surface-display.service`, run a test, and start the ser
 1. Copy the probes and the test clip to the Surface. The appliance keeps `/home/user` in RAM, so repeat this after every boot:
 
 	```sh
-	ssh -T $SURFACE user@10.42.0.2 mkdir -p /home/user/surface-latency-lab
-	scp -q $SURFACE lab/checksum_probe.py lab/replay_probe.py lab/receiver_trace.py lab/trace_core.py \
-		lab/vblank_probe.py lab/motion_video.py lab/clip.frames user@10.42.0.2:/home/user/surface-latency-lab/
+	./surface ssh mkdir -p surface-latency-lab
+	scp -q -F device/ssh_config lab/checksum_probe.py lab/replay_probe.py lab/receiver_trace.py lab/trace_core.py \
+		lab/vblank_probe.py lab/motion_video.py lab/clip.frames surface:surface-latency-lab/
 	```
 
 	Git does not track `lab/clip.frames`. To record a new clip, run `lab/run_live.py`, then copy `clip.frames` from its result directory in `/tmp/surface-latency-results/` to `lab/clip.frames`.

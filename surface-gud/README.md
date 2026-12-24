@@ -105,20 +105,17 @@ registry on this host hides the installed NVENC element.
 Mutter's ScreenCast interface is private; version compatibility is not
 guaranteed. Deploy both endpoints and their shared protocol together.
 
-The deployed setup uses `user@10.42.0.2`, X11 `:0`, UID 10000, SSH key
-`~/.ssh/surface_omp`, and the repository's `surface-known-hosts` pin.
-`display_sender.py --help` exposes target/key/known-hosts overrides.
+The deployed setup uses X11 `:0`, UID 10000, and the SSH host `surface` from
+`device/ssh_config`, which `./surface setup` creates. `--ssh-config` selects
+another file.
 
 ```sh
 sh surface-gud/build-cursor-capture.sh
 
-# Nura only: deploy the receiver with the pinned SSH options of the connection.
-# The appliance image already contains it.
-scp -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
-  -o StrictHostKeyChecking=yes surface-gud/display_receiver.py \
+# Nura only: deploy the receiver. The appliance image already contains it.
+scp -F device/ssh_config surface-gud/display_receiver.py \
   surface-gud/surface_xv.py surface-gud/surface_protocol.py surface-gud/surface_power.py \
-  surface-gud/surface_cursor.py surface-gud/surface_admission.py \
-  user@10.42.0.2:/home/user/
+  surface-gud/surface_cursor.py surface:/home/user/
 
 # Foreground mode (do not run alongside the service).
 /usr/bin/python3 surface-gud/display_sender.py

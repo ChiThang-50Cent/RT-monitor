@@ -12,7 +12,6 @@ Know these limits first:
 - **Installing Nura erases Windows RT.** RT-monitor itself never formats or repartitions the Surface.
 - **The boot data comes from one device.** `bootloader/surface-rt.bct` describes the memory of the developer's Surface. A unit with different memory chips may not start U-Boot with it. It is only loaded into RAM, so a power-off undoes it.
 - **What was tested:** the build from an empty Ubuntu 26.04 system, and the installer against the boot partition of the official Nura image `20261217-1755`. The developer's Surface runs the current OS since December 2026, but installed through its [internal EFI boot chain](internal-efi.md). Nobody has completed this exact path on a Surface yet.
-- **The prebuilt OS is slow.** While the image moves, `6d9137e98e52` shows about 21 frames per second instead of 30. The receiver in this repository has the fix, so an OS that you build does not have the problem.
 - **Feedback:** Please [report](https://github.com/ChiThang-50Cent/RT-monitor/issues) how it goes.
 
 You need this hardware:
@@ -29,7 +28,7 @@ sudo apt install git curl docker.io build-essential pkg-config zstd cpio kmod \
 	libssl-dev libdw1t64 libxml2-16 python3-dev python3-setuptools python3-venv \
 	libpipewire-0.3-dev libspa-0.2-dev python3-gi gir1.2-gst-plugins-base-1.0 \
 	gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base \
-	gstreamer1.0-plugins-bad usbutils
+	gstreamer1.0-plugins-bad usbutils sbsigntool openssl
 sudo usermod -aG docker,plugdev "$USER"
 ```
 
@@ -52,10 +51,10 @@ Then either download the prebuilt files or prepare to build them. All commands i
 
 ### Use the prebuilt files
 
-The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.1.0-alpha.1) contains the OS `6d9137e98e52` and the tested U-Boot. Download and check both, and fetch the tool that loads U-Boot:
+The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.2.0-alpha.1) contains the OS and the tested U-Boot. Download and check both, and fetch the tool that loads U-Boot:
 
 ```sh
-git checkout v0.1.0-alpha.1
+git checkout v0.2.0-alpha.1
 mkdir -p releases u-boot
 cd releases
 url=https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.1.0-alpha.1
@@ -85,7 +84,7 @@ It downloads the pinned kernel source, compiler, boot tools, and Alpine packages
 If it reports that a package `was replaced on the Alpine mirror`, Alpine has published a newer build within the same stable release. The experimental release keeps the pinned packages. Unpack them and run `prepare.sh` again:
 
 ```sh
-curl -fLO https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.1.0-alpha.1/alpine-3.24-packages.tar
+curl -fLO https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.2.0-alpha.1/alpine-3.24-packages.tar
 mkdir -p ~/.cache/surface-appliance
 tar -xf alpine-3.24-packages.tar -C ~/.cache/surface-appliance
 ```
@@ -136,49 +135,35 @@ Then select **boot Linux from internal storage** in the boot menu. RT-monitor ne
 
 The Surface has one USB port. Unplug the A-to-A cable, plug in the ethernet adapter, and connect it to the PC.
 
-1. On the PC, find the name of the wired connection and share it. The PC then has the address `10.42.0.1`:
-
-	```sh
-	nmcli connection show
-	nmcli connection modify "Wired connection 1" ipv4.method shared
-	nmcli connection up "Wired connection 1"
-	```
-
-2. On the Surface, set the address `10.42.0.2`:
-
-	```sh
-	sudo nmcli connection add type ethernet ifname eth0 con-name rt-monitor \
-		ipv4.method manual ipv4.addresses 10.42.0.2/24 ipv4.gateway 10.42.0.1
-	sudo nmcli connection up rt-monitor
-	```
-
-3. On the PC, run `ping -c 3 10.42.0.2`.
-
-RT-monitor uses these two addresses throughout. They are private to this cable.
-
-## 5. Set up SSH
-
-The PC logs in with its own key and accepts only your Surface's host key:
+On the Surface, set the address `10.42.0.2`:
 
 ```sh
-ssh-keygen -t ed25519 -f ~/.ssh/surface_omp -N ''
-ssh-copy-id -i ~/.ssh/surface_omp.pub user@10.42.0.2
-ssh-keyscan -t ed25519 10.42.0.2 > surface-known-hosts
-alias surface='ssh -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts -o StrictHostKeyChecking=yes user@10.42.0.2'
-surface true
+sudo nmcli connection add type ethernet ifname eth0 con-name rt-monitor \
+	ipv4.method manual ipv4.addresses 10.42.0.2/24 ipv4.gateway 10.42.0.1
+sudo nmcli connection up rt-monitor
 ```
 
-The last command must finish without a question. The new OS takes over this host key, so `surface-known-hosts` stays valid. Git ignores the file.
+## 5. Pair the PC with the Surface
+
+On the PC, run:
+
+```sh
+./surface setup
+```
+
+It does these things, and you can repeat it safely:
+
+1. It gives the ethernet port the address `10.42.0.1`. If the PC has several ports, it asks you to name the right one with `--interface`.
+2. It creates a key for this PC.
+3. It shows the fingerprint of the Surface's host key and asks whether this is your Surface. Compare it with the output of `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the Surface. From then on, the PC accepts only this key.
+4. It asks once for the password of `user` on the Surface, so that the Surface accepts the PC's key.
+5. It saves the ID of the Surface's boot partition. The PC scripts find the Surface's disk only by this ID.
+
+Everything goes to `device/`, which Git ignores. Keep a copy of that directory: the new OS has no password, so it accepts only this key.
 
 ## 6. Get the OS ready
 
-With the prebuilt OS, add your Surface's host key. The installer checks it before it copies the Surface's SSH identity:
-
-```sh
-cp surface-known-hosts releases/6d9137e98e52/known_hosts
-```
-
-Otherwise build the OS:
+If you downloaded the prebuilt OS, continue with step 7. Otherwise build it:
 
 ```sh
 appliance/build.sh
@@ -189,28 +174,17 @@ The first run compiles a kernel, which took about 11 minutes on the tested PC. L
 ## 7. Copy the OS to the Surface
 
 ```sh
-surface mkdir -p appliance-release
-scp -r -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
-	releases/<id> user@10.42.0.2:appliance-release/
-ssh -t -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts user@10.42.0.2 \
-	sudo sh appliance-release/<id>/surface-install.sh appliance-release/<id>
+scp -r -F device/ssh_config releases/<id> surface:
+./surface ssh sudo sh <id>/surface-install.sh <id>
 ```
 
 Enter the Nura password when `sudo` asks. The installer refuses to run on anything but a Surface RT. It adds files to the boot partition and does not change Nura's. The output ends like this:
 
 ```text
 staged appliance-<id>; Nura boot files unchanged
-on the PC, set BOOT_UUID=1234-ABCD in device.conf
 DEFAULT surface-rt
 LABEL surface-rt
 LABEL appliance-<id>
-```
-
-Create `device.conf` on the PC with the value that *your* Surface printed. The PC scripts find the Surface's disk only by this value:
-
-```sh
-cp device.conf.example device.conf
-"${EDITOR:-nano}" device.conf
 ```
 
 ## 8. Start the OS
@@ -253,7 +227,7 @@ If no monitor appears, read the log:
 journalctl --user -u surface-display.service -f
 ```
 
-Daily use, updates, and recovery are in [Use and maintain RT-monitor](operate.md).
+`./surface status` shows what the Surface runs. Daily use, updates, and recovery are in [Use and maintain RT-monitor](operate.md).
 
 ## Provision optional Wi-Fi debugging
 
@@ -268,7 +242,7 @@ Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wi
 
 	The helper derives the PSK without writing the passphrase or printing either secret. The resulting PSK is password-equivalent. Do not put it in Git, command arguments, a release directory, or a bug report.
 
-2. After separately authorizing installation and verifying the Surface boot partition by the `BOOT_UUID` in `device.conf`, set `BOOT` to its mounted root. Do not use partition 2, a guessed device, or an unverified mount. Copy the configuration as an explicit owner action:
+2. After separately authorizing installation and verifying the Surface boot partition by the `BOOT_UUID` in `device/device.conf`, set `BOOT` to its mounted root. Do not use partition 2, a guessed device, or an unverified mount. Copy the configuration as an explicit owner action:
 
 	```sh
 	sudo install -d -m 0700 "$BOOT/appliance/identity"

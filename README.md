@@ -4,10 +4,10 @@ RT-monitor turns a Microsoft Surface RT (NVIDIA Tegra 3) into a second monitor f
 
 The Surface boots a minimal appliance OS built from this repository. That OS runs no desktop, only SSH, Xorg, and the receiver. Nura (formerly postmarketOS) stays installed as a fallback and recovery OS.
 
-**Want to try it?** You need a Surface RT, a USB ethernet adapter, a USB A-to-A cable, and a GNOME PC with an NVIDIA GPU. Read [Before you start](docs/install.md#before-you-start) first: with this guide, each cold start needs the PC and the cable. The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.1.0-alpha.1) has a prebuilt OS, so you do not have to compile a kernel.
+**Want to try it?** You need a Surface RT, a USB ethernet adapter, a USB A-to-A cable, and a GNOME PC with an NVIDIA GPU. Read [Before you start](docs/install.md#before-you-start) first: with this guide, each cold start needs the PC and the cable. The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.2.0-alpha.1) has a prebuilt OS, so you do not have to compile a kernel.
 
 > [!WARNING]
-> RT-monitor has run on one Surface RT only, the developer's. The prebuilt OS in the experimental release has booted in an emulator, not yet on a Surface.
+> RT-monitor has run on one Surface RT only, the developer's.
 
 ```mermaid
 flowchart LR
@@ -22,7 +22,7 @@ flowchart LR
 
 ## What works
 
-These numbers come from `lab/` runs on the appliance OS in October 2026, with GStreamer 1.28.7. The current build uses GStreamer 1.28.3; in daily use it also presents 30 frames per second, with a median of about 75 ms from capture to visible. The published `v0.1.0-alpha.1` OS reaches only about 21 frames per second while the image moves, because of a receiver bug that is fixed in this repository:
+These numbers come from `lab/` runs on the appliance OS in October 2026, with GStreamer 1.28.7. The current build uses GStreamer 1.28.3; in daily use it also presents 30 frames per second, with a median of about 75 ms from capture to visible. The older `v0.1.0-alpha.1` OS reaches only about 21 frames per second while the image moves:
 
 | Measurement | Result |
 | --- | --- |
@@ -41,12 +41,13 @@ The current sender captures cursor metadata separately and sends it over a secon
 - Each cold start needs the PC: you load U-Boot over the A-to-A cable, then the Surface boots from its internal storage. The developer's own device starts with the Power button alone, in about 33 seconds, through an [internal EFI boot chain](docs/internal-efi.md). The same should be possible on other devices, but the tools for it are not finished; see [what is missing](docs/internal-efi.md#what-another-surface-still-needs).
 - The Surface has one USB port, so the A-to-A cable and the ethernet adapter take turns.
 - Speakers, microphone, and cameras do not work on the appliance. Touch input is not forwarded to the PC. The idle screen uses touch only for its own network diagnostics and recovery buttons; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Built-in Wi-Fi is available as an optional image configuration for [LAN-local SSH debugging](docs/install.md#provision-optional-wi-fi-debugging).
-- The PC and the Surface use the fixed private addresses `10.42.0.1` and `10.42.0.2`, and the Surface user is `user` with UID 10000. Settings of one particular Surface are in `device.conf` and `surface-known-hosts`, which Git ignores.
+- The PC and the Surface use the fixed private addresses `10.42.0.1` and `10.42.0.2`, and the Surface user is `user` with UID 10000. `./surface setup` stores the keys and settings of your Surface in `device/`, which Git ignores.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
+| `surface` | One command to set up, update, and repair the Surface from the PC |
 | `surface-gud/` | PC sender, Surface receiver, Xv presenter, the PC user service, and the audio tunnel |
 | `appliance/` | Build, install, boot-select, recovery, and verification scripts for the appliance OS |
 | `appliance/overlay/` | Files copied over the Alpine root filesystem |
@@ -56,7 +57,7 @@ The current sender captures cursor metadata separately and sends it over a secon
 | `tests/` | Tests that run on the PC without a Surface |
 | `surface-kernel.config` | Kernel configuration, identical to the one Nura runs |
 
-Git ignores these directories: `appliance/prepare.sh` creates `u-boot/`, `tegra30_debrick/`, `build-deps/`, and `.venv/`. `appliance/build.sh` writes finished builds to `releases/`. `nura/` holds the developer's images and device backups; you do not need it. `git clean -xfd` deletes all of them, so keep a copy of any release you still need.
+Git ignores these directories: `./surface setup` creates `device/`. `appliance/prepare.sh` creates `u-boot/`, `tegra30_debrick/`, `build-deps/`, and `.venv/`. `appliance/build.sh` writes finished builds to `releases/`. `nura/` holds the developer's images and device backups; you do not need it. `git clean -xfd` deletes all of them, so keep a copy of any release you still need.
 
 ## Documentation
 
@@ -73,7 +74,6 @@ Copyright (C) 2026 Thang Nguyen Chi. RT-monitor is licensed under the [GNU Gener
 
 | File | License |
 | --- | --- |
-| `appliance/overlay/etc/init.d/sysfs` | Modified from OpenRC, [BSD 2-Clause](LICENSES/OpenRC-BSD-2-Clause.txt) |
 | `bootloader/u-boot-bootmenu.patch` | The license of the U-Boot file it changes |
 | `tegra-vde-cache-sync/tegra-vde-cache-sync.patch`, `surface-kernel.config` | The Linux kernel's license, GPL-2.0 |
 | `bootloader/surface-rt.bct` | Boot configuration data captured from the device. Not this project's work, and no license is granted for it. |

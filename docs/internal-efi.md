@@ -26,7 +26,7 @@ The chain does not depend on anything unique to the developer's device, so it sh
 | Gap | Planned change |
 | --- | --- |
 | The installer requires `extlinux/extlinux.conf`, which a fresh Nura installation does not have | Drop that requirement for full bundles |
-| The build needs the Surface's SSH host key, which a new device cannot supply before its first boot | Create the keys on the PC and install them with the bundle |
+| The SSH keys of the Surface and the PC reach the boot partition only through Nura | Create the keys on the PC and install them with the bundle |
 | No tool collects the boot files | Download what is public, and check the Microsoft files that the user supplies |
 | The steps for the one-time USB unlock are not written | Add them to the installation guide |
 
@@ -49,7 +49,7 @@ About the USB unlock:
 
 - The tested Surface and its rescue USB stick. Keep that stick unchanged. This procedure does not update firmware and is not a general installer.
 - The proven boot files in `nura/coldboot/nv-efi-kernel-probe/`: `manifest.json` and the complete `package/`. The builder verifies their hashes. Do not commit device backups or private recovery material.
-- `sbsigntool`, `openssl`, and the LLVM toolchain that `appliance/prepare.sh` downloads.
+- `sbsigntool`, `openssl`, `device/device.conf` from `./surface setup`, and the LLVM toolchain that `appliance/prepare.sh` downloads.
 
 There are two kinds of bundle:
 
@@ -57,6 +57,8 @@ There are two kinds of bundle:
 | --- | --- | --- |
 | Full | A release from `appliance/build.sh` | About 195 MiB free |
 | Extension | The source overlay, above the frozen base `6258b2a5368a` | The base, and about 27 MiB free |
+
+After a full bundle with network updates runs, later releases do not need this page: [`./surface update`](operate.md#update-the-appliance) sends them over Ethernet. Install a bundle again only to change the EFI boot files.
 
 **Use a full bundle.** The developer's Surface runs one, `3f74638703d6aeda2afbb7c4`, since 2026-12-24. It boots with the Power button and passes `verify-boot.sh`. Power confirmation and touch have not been checked in it.
 
@@ -70,7 +72,7 @@ The developer's boot partition held two full releases, `6258b2a5368a` and the ol
 2. Copy the whole boot partition to the PC and check the base. The mount is read-only:
 
 	```sh
-	P1=/dev/disk/by-uuid/$(sed -n 's/^BOOT_UUID=//p' device.conf)
+	P1=/dev/disk/by-uuid/$(sed -n 's/^BOOT_UUID=//p' device/device.conf)
 	udisksctl mount -b "$P1" -o ro
 	mkdir -p releases
 	cp -r "$(findmnt -no TARGET "$P1")" releases/p1-backup
@@ -101,7 +103,7 @@ The developer's boot partition held two full releases, `6258b2a5368a` and the ol
 	python3 appliance/build-internal-efi.py --release releases/<release-id> --out releases/internal-efi
 	```
 
-	The builder prints the bundle's own release ID and path. It does not install anything onto the Surface. Packaging the same release twice gives two IDs, because each bundle has its own signing key. The bundle contains Microsoft files; do not publish it.
+	The builder prints the bundle's own release ID and path. It does not install anything onto the Surface. Packaging the same release twice gives the same ID. The bundle contains Microsoft files; do not publish it.
 
 	Without `--release` it builds an extension. `--payload-from releases/internal-efi/<old-id>` reuses the extension, initramfs, kernel, and device tree of an old extension bundle and changes only the shared EFI files.
 
@@ -121,7 +123,7 @@ The developer's boot partition held two full releases, `6258b2a5368a` and the ol
 	python3 appliance/install/internal-efi-pc.py inspect --bundle "$BUNDLE"
 	```
 
-	The tool must identify the USB-exposed internal FAT partition with the `BOOT_UUID` from `device.conf` and report enough free space. For an extension it also verifies the preserved base. Do not substitute a guessed `/dev/sdX` path.
+	The tool must identify the USB-exposed internal FAT partition with the `BOOT_UUID` from `device/device.conf` and report enough free space. For an extension it also verifies the preserved base. Do not substitute a guessed `/dev/sdX` path.
 
 7. Install the candidate:
 
@@ -154,7 +156,7 @@ If the cable, the power, or the PC fails during an install or a restore, do not 
 2. Repair the file system, and delete what the repair salvaged:
 
 	```sh
-	P1=/dev/disk/by-uuid/$(sed -n 's/^BOOT_UUID=//p' device.conf)
+	P1=/dev/disk/by-uuid/$(sed -n 's/^BOOT_UUID=//p' device/device.conf)
 	udisksctl unmount -b "$P1"    # only if the desktop mounted it
 	sudo fsck.vfat -a "$P1"
 	udisksctl mount -b "$P1"
