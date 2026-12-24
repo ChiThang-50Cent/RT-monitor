@@ -7,9 +7,9 @@ Most tasks go through one command:
 | Command | What it does |
 | --- | --- |
 | `./surface status` | Shows the running release, the stored ones, free space, power, and the last confirmed picture |
-| `./surface update` | Installs the newest published release and shuts the Surface down; you start it with **Power** |
+| `./surface update` | Installs the newest published release and restarts the Surface |
 | `./surface update <id>` | The same with a release from `releases/` on this PC |
-| `./surface rollback` | Goes back to the other stored release and shuts the Surface down; you start it with **Power** |
+| `./surface rollback` | Goes back to the other stored release and restarts the Surface |
 | `./surface rescue` | Chooses another release for a Surface that no longer starts |
 | `./surface ssh` | Opens a command line on the Surface, or runs one command there |
 | `./surface setup` | Pairs this PC with the Surface; safe to repeat |
@@ -195,9 +195,9 @@ This works on a Surface that starts with the Power button alone and already runs
 
 	To install your own build instead, run `appliance/build.sh` and then `./surface update <id>` with the ID that it prints.
 
-3. When the command says that the Surface is shutting down, wait until its screen has been dark for 10 seconds. Then press and release **Power**. The command waits up to 10 minutes and confirms that the new release runs.
+The Surface shows the progress instead of the PC's picture, then shuts down and starts again by itself. The command waits up to 10 minutes and confirms that the new release runs. If the screen is still dark 2 minutes after the shutdown, press and release **Power**.
 
-The Surface does not restart by itself, because a restart hung on the developer's Surface: the screen stayed black for more than 5 minutes until Power was held. **Restart Surface** on the idle screen uses the same restart and can hang too. If that happens, hold **Power** until the Surface is off, then press it once.
+A release older than this function shows no progress and does not start again by itself: press and release **Power** once its screen has been dark for 10 seconds. Do not use **Restart Surface** in such a release. It hung on the developer's Surface with a black screen. If that happens, hold **Power** until the Surface is off, then press it once.
 
 The Surface keeps two releases: the one that ran before the update and the new one. An update deletes older ones, except a release that `extlinux.conf` names. If the update stops halfway, or the cable or power fails, the Surface still starts a complete release. Run the same command again.
 

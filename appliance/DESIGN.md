@@ -85,9 +85,9 @@ The fallback path through the embedded shell has not run on hardware.
 `surface-idle` reads the panel touchscreen directly from evdev. Xorg has no input driver. On the lit idle screen, short still taps operate three buttons. Each button needs a second tap within 5 s:
 - **Restart network** runs `doas surface-net-recover restart-eth0`;
 - **Reset USB adapter** runs `doas surface-net-recover reset-usb`, which rebinds `7d000000.usb` on `tegra-usb`;
-- **Restart Surface** runs `doas /sbin/reboot` with no arguments.
+- **Restart Surface** runs `doas surface-update restart`, see [Network updates](#network-updates).
 
-The helper accepts only those two arguments. Touch is ignored while a receiver holds a lease, during shutdown confirmation, and while the screen is manually off.
+`surface-net-recover` accepts only those two arguments. Touch is ignored while a receiver holds a lease, during shutdown confirmation, and while the screen is manually off.
 
 The screen also lists the USB devices, the `eth0` counters, the PC's ARP state, the Wi-Fi address, and the time since the last picture. The ARP state comes from `ip neigh`. An empty UDP datagram nudges an unconfirmed entry, so the line can lag a newly silent PC by up to about a minute. These diagnostics are not refreshed while a receiver presents.
 
@@ -112,7 +112,9 @@ Three properties of FAT shaped this:
 
 `tests/check_update_power_cut.py` cuts the power after every single disk write of an update, on a small FAT image. The selected release was complete at every cut. With repeated updates and forced cache flushes (December 2026), the next update succeeded after all 3,663 cuts. Without `dirsync`, 19 of 3,575 cuts left a directory that `fsck.fat` could not repair. Without the repair, most cuts blocked the next update. All of this ran on a PC, not on the Surface.
 
-After an update the PC shuts the Surface down, and the owner starts it with Power. `reboot` hung on the one try on hardware (2026-12-24): black screen, and the Ethernet link never dropped. The cause is not known.
+`surface-update restart` does not use `reboot`, which hung on the one try on hardware (2026-12-24): black screen, and the Ethernet link never dropped. The cause is not known. Instead it sets the alarm of the clock in the power chip to 45 seconds and shuts down. According to its data sheet, the chip switches on from the off state when the alarm fires, so the firmware sees a normal cold start. If the alarm cannot be set, the PC shuts the Surface down and the owner presses Power.
+
+During an install and a restart, `surface-update` holds a lock on `/run/surface-update.notice` and writes one line into it. While the lock is held, `surface-idle` takes the display from the receiver and shows the line. The lock ends with the process, so a crashed update cannot keep the display. `surface-idle` waits 5 more seconds, so that the PC's picture does not flash between the install and the restart.
 
 There is no automatic rollback. A release that does not start needs `./surface rescue` over the A-to-A cable.
 

@@ -83,7 +83,7 @@ if verb:
     if verb[1] == 'select':
         state['selected'] = json.loads(sys.stdin.read())['id']
     finish(json.dumps({key: state[key] for key in ('running', 'selected', 'releases', 'free')}) + '\n')
-if command == 'doas -n /sbin/poweroff':
+if command == 'doas -n /usr/sbin/surface-update restart || doas -n /sbin/poweroff':
     state['running'] = state['boots'] or state['selected']
     state['boot_id'] += '+'
     state['down'] = state['dies']

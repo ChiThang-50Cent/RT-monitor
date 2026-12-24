@@ -27,10 +27,13 @@ TAP_TRAVEL = 0.03
 CONFIRM_S = 5.0
 PC_ADDRESS = '10.42.0.1'
 RECOVER = '/usr/sbin/surface-net-recover'
+UPDATER = '/usr/sbin/surface-update'
+UPDATE_NOTICE = '/run/surface-update.notice'
+UPDATE_LINGER_S = 5.0
 PC_ANSWERS = {'REACHABLE': 'answers', 'FAILED': 'does not answer', 'INCOMPLETE': 'does not answer',
               'STALE': 'checking...', 'DELAY': 'checking...', 'PROBE': 'checking...'}
 ACTIONS = (('restart-eth0', 'Restart network'), ('reset-usb', 'Reset USB adapter'),
-           ('reboot', 'Restart Surface'))
+           ('restart', 'Restart Surface'))
 
 
 class ScreenIntent(Enum):
@@ -347,8 +350,8 @@ class RecoveryPanel:
 
     @staticmethod
     def start_action(action):
-        command = ['/sbin/reboot'] if action == 'reboot' else [RECOVER, action]
-        return subprocess.Popen(['doas', '-n', *command], stdin=subprocess.DEVNULL,
+        return subprocess.Popen(['doas', '-n', UPDATER if action == 'restart' else RECOVER, action],
+                                stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def labels(self, now):
@@ -379,6 +382,19 @@ class RecoveryPanel:
             if result is not None:
                 self.running = None
                 self.status = f'{label}: done.' if result == 0 else f'{label}: failed (exit {result}).'
+
+
+def update_notice(path=UPDATE_NOTICE):
+    """Return what surface-update says it is doing, or None if it is not running."""
+    try:
+        with open(path) as notice:
+            try:
+                fcntl.flock(notice, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return notice.read().strip()
+    except FileNotFoundError:
+        pass
+    return None
 
 
 def button_rects(width, height, count):
@@ -978,6 +994,8 @@ class Controller:
         self.process = None
         self.drawn = None
         self.error_message = None
+        self.update = None
+        self.update_until = 0
         self.clock = clock or time.monotonic
 
     @staticmethod
@@ -1028,6 +1046,20 @@ class Controller:
         else:
             self.display.idle()
         self.leases.allowed = True
+
+    def follow_update(self, notice, now):
+        """Take the screen from the receiver while surface-update has something to say."""
+        if notice is not None:
+            if self.leases.allowed:
+                self.leases.revoke()
+                self.display.awake()
+            self.update_until = now + UPDATE_LINGER_S
+        elif self.update is None or now < self.update_until:
+            return  # The PC asks for the restart a moment after the install.
+        else:
+            self.leases.allowed = True
+            self.display.idle()
+        self.update = notice
 
     def acquire_receiver(self):
         self.display.awake()
@@ -1107,7 +1139,7 @@ def main():
         panel = RecoveryPanel()
         display.idle()
         retry_at = touch_retry_at = 0
-        idle_at = 0
+        idle_at = update_at = 0
         had_lease = False
         last_picture = None
         while True:
@@ -1161,21 +1193,26 @@ def main():
             leases.poll(controller.acquire_receiver)
             if had_lease and not leases.granted:
                 idle_at = 0
-                if isinstance(controller.state.phase, Normal):
+                if isinstance(controller.state.phase, Normal) and controller.update is None:
                     display.idle()
             had_lease = bool(leases.granted)
             if had_lease:
                 last_picture = now
             renderer.poll()
             controller.poll(time.monotonic())
+            if isinstance(controller.state.phase, Normal) and now >= update_at:
+                controller.follow_update(update_notice(), now)
+                update_at = now + 0.5
             if isinstance(controller.state.phase, Normal) and time.monotonic() >= idle_at:
                 now = time.monotonic()
-                if not leases.granted:
+                if controller.update is not None:
+                    renderer.details = renderer.labels = ()
+                elif not leases.granted:
                     # The idle screen is hidden while a receiver presents; skip the diagnostics work.
                     renderer.details = (*network_report(now, last_picture),
                                         *([panel.status] if panel.status else []))
                     renderer.labels = tuple(panel.labels(now))
-                renderer.draw_idle(controller.error_message)
+                renderer.draw_idle(controller.update or controller.error_message)
                 idle_at = now + 1
             deadline = next_deadline(controller.state)
             timeout = 0.05

@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Store releases on the boot partition and choose the one that surface-boot.efi starts.
 
-Usage, as root: surface-update status | select | install   (requests come on stdin)
+Usage, as root: surface-update status | select | install | restart   (requests come on stdin)
 A release is complete once its SHA256SUMS exists, and startup.nsh only ever names a complete one.
 """
 import contextlib
@@ -14,9 +14,14 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = Path('/media/boot')
 LOCK = '/run/surface-update.lock'
+NOTICE = '/run/surface-update.notice'  # surface-idle shows it while it is locked.
+WAKE_ALARM = Path('/sys/class/rtc/rtc0/wakealarm')
+WAKE_S = 45  # Must outlast the notice and the shutdown, about 15 seconds together.
+NOTICE_S = 5
 DTB = 'tegra30-microsoft-surface-rt-efi.dtb'
 PAYLOAD = ['initramfs', 'rootfs.squashfs', DTB, 'zImage']
 ID = '(?:[0-9a-f]{12}|[0-9a-f]{24})'
@@ -135,17 +140,47 @@ def remount(mode):
 
 
 @contextlib.contextmanager
-def writable(lock=LOCK, remount=remount):
+def exclusive(lock=LOCK):
     with open(lock, 'a') as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError('another boot partition change is in progress') from None
+        yield
+
+
+@contextlib.contextmanager
+def writable(lock=LOCK, remount=remount):
+    with exclusive(lock):
         remount('rw')
         try:
             yield
         finally:
             remount('ro')
+
+
+@contextlib.contextmanager
+def notice(path=NOTICE):
+    """Yield a function that puts one line on the screen until the block ends, even if this process dies."""
+    with open(path, 'w') as out:
+        def show(text):
+            out.seek(0)
+            out.write(text.ljust(80))
+            out.flush()
+            fcntl.flock(out, fcntl.LOCK_EX)
+        yield show
+
+
+def restart(show, lock=LOCK, alarm=WAKE_ALARM, poweroff='/sbin/poweroff', sleep=time.sleep):
+    """Shut down and let the clock of the power chip start the Surface again: reboot hangs on this hardware."""
+    with exclusive(lock):
+        alarm.write_text('0')
+        alarm.write_text(f'+{WAKE_S}')
+        show('Restarting. The screen stays dark for about a minute.')
+        sleep(NOTICE_S)
+        subprocess.run([poweroff], check=True)
+        sleep(60)  # Keep the notice until the shutdown ends this process.
+    raise ValueError('the Surface did not shut down')
 
 
 def sync_dir(path):
@@ -205,9 +240,17 @@ def body(stream, entry):
         raise ValueError(entry['name'] + ' does not match its sha256')
 
 
-def install(root, stream, running, uuid, lock=LOCK, remount=remount, space=space):
+def install(root, stream, running, uuid, lock=LOCK, remount=remount, space=space, show=lambda text: None):
     appliance = root / 'appliance'
     release, line, files = read_header(stream, running, uuid)
+    total, received = sum(entry['size'] for entry in files), 0
+
+    def counted(chunks):
+        nonlocal received
+        for chunk in chunks:
+            yield chunk
+            received += len(chunk)
+            show(f'Installing an update: {received * 100 // total}%. Keep the cables connected.')
     if (appliance / running / 'release.conf').exists():
         raise ValueError('the running release is an extension; install a full release from the PC first')
     if not (root / 'startup.nsh').exists():
@@ -245,29 +288,35 @@ def install(root, stream, running, uuid, lock=LOCK, remount=remount, space=space
         directory.mkdir()
         sync_dir(appliance)
         for entry in files:
-            store(directory / entry['name'], body(stream, entry))
+            store(directory / entry['name'], counted(body(stream, entry)))
         if stream.read(1):
             raise ValueError('unexpected bytes after the last file')
         store(directory / 'command', [line.encode()])
         sync_dir(directory)
         sums = {entry['name']: entry['sha256'] for entry in files}
+        show('Checking the update.')
         verify(directory, sums)
         store(directory / 'SHA256SUMS', [f'{sums[name]}  {name}\n'.encode() for name in PAYLOAD])
         sync_dir(directory)
         sync_dir(appliance)
         activate(root, line)
+    show('The update is installed.')
     return status(root, running, space)
 
 
 def main(arguments):
-    if arguments not in (['status'], ['select'], ['install']):
-        raise ValueError('usage: surface-update status|select|install')
+    if arguments not in (['status'], ['select'], ['install'], ['restart']):
+        raise ValueError('usage: surface-update status|select|install|restart')
+    if arguments == ['restart']:
+        with notice() as show:
+            restart(show)
     options = dict(word.partition('=')[::2] for word in Path('/proc/cmdline').read_text().split())
     running, uuid = options.get('appliance.release'), options.get('appliance.boot_uuid')
     if not running or not uuid:
         raise ValueError('this system is not a running appliance release')
     if arguments == ['install']:
-        return install(ROOT, sys.stdin.buffer, running, uuid)
+        with notice() as show:
+            return install(ROOT, sys.stdin.buffer, running, uuid, show=show)
     if arguments == ['select']:
         request = json.loads(sys.stdin.buffer.read(4096))
         if not isinstance(request, dict) or set(request) != {'id'}:

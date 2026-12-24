@@ -776,7 +776,7 @@ class RecoveryPanelBehavior(unittest.TestCase):
         self.panel.tap(2, 4.0)
         self.panel.tap(2, 4.2)
         self.panel.poll(4.3)
-        self.assertEqual(self.started, ['reset-usb', 'reboot'])
+        self.assertEqual(self.started, ['reset-usb', 'restart'])
         self.assertEqual(self.panel.status, 'Restart Surface: done.')
 
     def test_failure_to_start_is_reported(self):
@@ -788,6 +788,35 @@ class RecoveryPanelBehavior(unittest.TestCase):
             panel.tap(0, 1.1)
         self.assertEqual(panel.status, 'Restart network: could not start.')
         self.assertIsNone(panel.running)
+
+
+class UpdateNoticeBehavior(unittest.TestCase):
+    def test_update_takes_the_screen_and_gives_it_back(self):
+        app = Appliance()
+        app.controller.follow_update(None, 0)
+        self.assertEqual(app.journal, [])
+        app.controller.follow_update('Installing an update: 1%.', 1)
+        self.assertFalse(app.leases.allowed)
+        self.assertEqual(app.controller.update, 'Installing an update: 1%.')
+        app.controller.follow_update(None, 1.5)
+        self.assertFalse(app.leases.allowed)
+        app.controller.follow_update('Restarting.', 3)
+        app.controller.follow_update(None, 7.9)
+        self.assertEqual(app.controller.update, 'Restarting.')
+        app.controller.follow_update(None, 8)
+        self.assertTrue(app.leases.allowed)
+        self.assertIsNone(app.controller.update)
+
+    def test_cancelled_shutdown_does_not_return_the_screen_during_an_update(self):
+        app = Appliance()
+        app.controller.follow_update('Checking the update.', 0)
+        app.hold(1)
+        app.visible(4.1)
+        app.event('up', 4.5)
+        app.event('down', 5)
+        self.assertIsInstance(app.controller.state.phase, power.Normal)
+        app.controller.follow_update('Checking the update.', 5.1)
+        self.assertFalse(app.leases.allowed)
 
 
 class TapGatingBehavior(unittest.TestCase):

@@ -187,9 +187,9 @@ class SurfaceUpdateTests(unittest.TestCase):
         self.write(f'appliance/{release}/command', line(release).encode())
         self.write(f'appliance/{release}/SHA256SUMS', ''.join(f'{sha(data)}  {name}\n' for name, data in payload(release).items()).encode())
 
-    def install(self, release=NEW, source=None, running=RUNNING, root=None):
+    def install(self, release=NEW, source=None, running=RUNNING, root=None, **options):
         return update.install(root or self.root, source or stream(release), running, UUID,
-                              lock=self.lock, remount=self.mounts.append, space=lambda root: (self.free, 4096))
+                              lock=self.lock, remount=self.mounts.append, space=lambda root: (self.free, 4096), **options)
 
     def refused(self, reason, source=None, **options):
         """The request fails without changing the partition or leaving it writable."""
@@ -378,6 +378,47 @@ class SurfaceUpdateTests(unittest.TestCase):
                     self.assertEqual(snapshot(root), snapshot(finished))
                 shutil.rmtree(root)
             shutil.rmtree(finished)
+
+    def test_notice_is_readable_only_while_the_updater_runs(self):
+        loader = importlib.machinery.SourceFileLoader('tested_idle_notice', str(SCRIPT.parents[1] / 'libexec/surface-idle'))
+        idle = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        with patch.object(sys, 'dont_write_bytecode', True), patch.dict(sys.modules, {loader.name: idle}):
+            loader.exec_module(idle)
+        path, seen = self.home / 'notice', []
+        self.assertIsNone(idle.update_notice(path))
+        with update.notice(path) as show:
+            self.assertIsNone(idle.update_notice(path))
+
+            def record(text):
+                show(text)
+                self.assertEqual(idle.update_notice(path), text)
+                seen.append(text)
+            self.install(show=record)
+        self.assertIsNone(idle.update_notice(path))
+        self.assertIn('100%', seen[-3])
+        self.assertEqual(seen[-2:], ['Checking the update.', 'The update is installed.'])
+
+    def restart(self, poweroff='/bin/true', alarm=None):
+        journal = []
+        alarm = alarm or self.home / 'wakealarm'
+        with self.assertRaises((ValueError, OSError, subprocess.SubprocessError)) as raised:
+            update.restart(journal.append, lock=self.home / 'restart.lock', alarm=alarm, poweroff=poweroff,
+                           sleep=journal.append)
+        return journal, raised.exception
+
+    def test_restart_sets_the_alarm_after_the_shutdown_can_finish(self):
+        journal, error = self.restart()
+        self.assertEqual((self.home / 'wakealarm').read_text(), f'+{update.WAKE_S}')
+        self.assertEqual(journal[1:], [update.NOTICE_S, 60])
+        self.assertIn('did not shut down', str(error))
+
+    def test_restart_without_an_alarm_or_during_an_update_does_not_shut_down(self):
+        journal, _ = self.restart(alarm=self.home / 'missing/wakealarm')
+        self.assertEqual(journal, [])
+        with update.exclusive(self.home / 'restart.lock'):
+            journal, error = self.restart()
+        self.assertEqual(journal, [])
+        self.assertIn('in progress', str(error))
 
     def test_command_failure_reports_one_line_and_exit_status(self):
         for arguments in ([], ['status', 'extra'], ['status']):
