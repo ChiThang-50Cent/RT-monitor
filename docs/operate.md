@@ -86,7 +86,7 @@ rc-service surface-wifi stop
 
 Restart reloads the boot configuration. Stop terminates and reaps both clients, removes runtime credentials, and clears only `mlan0`. A missing or invalid source file disables Wi-Fi until restart. Parser and DHCP output stays in root-only `/run/surface-wifi/diagnostics.log` and can contain sensitive information. Do not publish that log or dump the configuration. Kernel diagnostics may require the root console too.
 
-Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA association, a DHCP lease, and strict-key SSH with USB Ethernet unplugged. Not tested there: recovery after the access point disappears, wrong credentials, and repeated service restarts. The current build has an older Wi-Fi firmware package than the tested one, so repeat the first checks after you install it.
+Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA association, a DHCP lease, and strict-key SSH with USB Ethernet unplugged. Not tested there: recovery after the access point disappears, wrong credentials, and repeated service restarts. The current build has an older Wi-Fi firmware package; with it, association, a DHCP lease, and strict-key SSH over Wi-Fi also work (December 2026).
 
 ## Read the idle screen
 

@@ -11,7 +11,9 @@ Know these limits first:
 - **Every cold start needs the PC and a USB cable.** The Surface's own firmware does not start this OS. After each full power-off you load a boot loader over USB, which takes about a minute. The Surface can stay on; its screen turns off by itself. The developer's device boots without a cable, but the tools to do that on another Surface [are not finished](internal-efi.md#what-another-surface-still-needs).
 - **Installing Nura erases Windows RT.** RT-monitor itself never formats or repartitions the Surface.
 - **The boot data comes from one device.** `bootloader/surface-rt.bct` describes the memory of the developer's Surface. A unit with different memory chips may not start U-Boot with it. It is only loaded into RAM, so a power-off undoes it.
-- **What was tested:** the build from an empty Ubuntu 26.04 system, and the installer against the boot partition of the official Nura image `20261217-1755`. The current OS also starts in an emulator up to an SSH login, with a kernel built for the emulator. The developer's Surface runs an earlier build with other package versions, such as GStreamer 1.28.7 instead of 1.28.3. Nobody has completed this exact path on a Surface yet. Please [report](https://github.com/ChiThang-50Cent/RT-monitor/issues) how it goes.
+- **What was tested:** the build from an empty Ubuntu 26.04 system, and the installer against the boot partition of the official Nura image `20261217-1755`. The developer's Surface runs the current OS since December 2026, but installed through its [internal EFI boot chain](internal-efi.md). Nobody has completed this exact path on a Surface yet.
+- **The prebuilt OS is slow.** While the image moves, `6d9137e98e52` shows about 21 frames per second instead of 30. The receiver in this repository has the fix, so an OS that you build does not have the problem.
+- **Feedback:** Please [report](https://github.com/ChiThang-50Cent/RT-monitor/issues) how it goes.
 
 You need this hardware:
 
@@ -279,4 +281,4 @@ Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wi
 
 3. Install the image as described above, then follow [Connect over built-in Wi-Fi](operate.md#connect-over-built-in-wi-fi). Without a configuration, Wi-Fi stays disabled. An absent device, unavailable AP, or bad credentials cannot delay SSH or the display runlevel.
 
-On the developer's Surface, Wi-Fi joined the network, got a DHCP lease, and accepted pinned SSH with USB Ethernet unplugged (October 2026). Recovery after the access point disappears has not been tested. Neither has Wi-Fi in the current build, which has an older Wi-Fi firmware package.
+On the developer's Surface, Wi-Fi joined the network, got a DHCP lease, and accepted pinned SSH with USB Ethernet unplugged (October 2026). The current build, which has an older Wi-Fi firmware package, also joined and accepted pinned SSH over Wi-Fi (December 2026). Recovery after the access point disappears has not been tested.

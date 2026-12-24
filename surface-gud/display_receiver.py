@@ -114,7 +114,8 @@ def main():
                     break
                 sequence, payload = item
                 buffer = Gst.Buffer.new_allocate(None, len(payload), None)
-                buffer.fill(0, payload)
+                # PyGObject before 3.58 copies a bytearray item by item: 16 ms for a 38 KB frame.
+                buffer.fill(0, bytes(payload))
                 buffer.pts = sequence * Gst.SECOND // FPS
                 buffer.dts = buffer.pts
                 buffer.duration = Gst.SECOND // FPS

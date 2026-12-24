@@ -58,13 +58,13 @@ There are two kinds of bundle:
 | Full | A release from `appliance/build.sh` | About 195 MiB free |
 | Extension | The source overlay, above the frozen base `6258b2a5368a` | The base, and about 27 MiB free |
 
-**Use a full bundle.** It has not booted on the Surface yet. It was installed on a copy of the boot partition and booted in QEMU, with a kernel built for QEMU. That covers `surface-boot.efi`, the initramfs, the OS, and SSH. It does not cover the firmware, the Microsoft programs, BootShim, the panel, touch, or video decoding.
+**Use a full bundle.** The developer's Surface runs one, `3f74638703d6aeda2afbb7c4`, since 2026-12-24. It boots with the Power button and passes `verify-boot.sh`. Power confirmation and touch have not been checked in it.
 
-The Surface runs an extension now, but another one can hardly be built. That takes the base `rootfs.squashfs`, the matching `~/.cache/surface-appliance/out/kernel/`, and the Alpine edge packages in `appliance/packages-6258b2a5368a.lock`. The PC copies of the base and the packages are lost, and Alpine has deleted many of those packages. The installer still accepts extension bundles and restores their backups.
+Another extension can hardly be built. That takes the base `rootfs.squashfs`, the matching `~/.cache/surface-appliance/out/kernel/`, and the Alpine edge packages in `appliance/packages-6258b2a5368a.lock`. The PC copies of the packages are lost, and Alpine has deleted many of them. The installer still accepts extension bundles and restores their backups.
 
 ## Make room for the first full bundle
 
-The developer's boot partition holds two full releases, `6258b2a5368a` and the older `6e2b4c361472`, and has 47 MiB free. The older one has to go before a full bundle fits. The boot partition also has the only copy of the base, so copy everything first.
+The developer's boot partition held two full releases, `6258b2a5368a` and the older `6e2b4c361472`. The older one had to go before a full bundle fit. These steps were done on 2026-12-24. The partition has 47 MiB free again, so the next full bundle needs room too. Copy everything to the PC before you delete anything.
 
 1. Bring the Surface to **mount internal storage** as in steps 3 to 5 of [Build and install](#build-and-install).
 2. Copy the whole boot partition to the PC and check the base. The mount is read-only:

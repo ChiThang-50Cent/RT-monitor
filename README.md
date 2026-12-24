@@ -22,7 +22,7 @@ flowchart LR
 
 ## What works
 
-These numbers come from `lab/` runs on the appliance OS in October 2026, with GStreamer 1.28.7. The current build uses GStreamer 1.28.3 and has not been measured:
+These numbers come from `lab/` runs on the appliance OS in October 2026, with GStreamer 1.28.7. The current build uses GStreamer 1.28.3; in daily use it also presents 30 frames per second, with a median of about 75 ms from capture to visible. The published `v0.1.0-alpha.1` OS reaches only about 21 frames per second while the image moves, because of a receiver bug that is fixed in this repository:
 
 | Measurement | Result |
 | --- | --- |
