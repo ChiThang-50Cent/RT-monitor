@@ -12,6 +12,10 @@ PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 
+# End a session whose cable was pulled, so an interrupted update releases its lock.
+ClientAliveInterval 15
+ClientAliveCountMax 3
+
 X11Forwarding no
 PrintMotd no
 AcceptEnv LANG LC_*

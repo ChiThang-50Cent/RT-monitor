@@ -5,7 +5,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 rescue_shell() {
     echo "====================================================" >&2
     echo "Surface Appliance Boot Failure: $1" >&2
-    echo "Dropping to rescue shell. Never writing to eMMC." >&2
+    echo "Dropping to rescue shell." >&2
     echo "====================================================" >&2
     while true; do
         /bin/sh -i </dev/console >/dev/console 2>&1 || /bin/sh
@@ -73,10 +73,17 @@ if [ -z "$BOOT_DEV" ] || [ ! -b "$BOOT_DEV" ]; then
     rescue_shell "Timeout waiting for boot partition UUID=$BOOT_UUID"
 fi
 
+# A power cut during an update leaves the FAT32 dirty flag set. Linux may then refuse every
+# later write, so repair the file system while it is not mounted.
+case $(od -An -tu1 -j65 -N1 "$BOOT_DEV") in
+    *[13]) fsck.fat -a "$BOOT_DEV" ;;
+esac
+
 echo "Mounting boot partition $BOOT_DEV at /media/boot (read-only)..."
 mark boot_mount begin
 mkdir -p /media/boot
-if ! mount -t vfat -o ro,noatime,uid=0,gid=0,fmask=0177,dmask=0077 "$BOOT_DEV" /media/boot; then
+# dirsync orders the directory writes of a later update, so that a power cut cannot corrupt them.
+if ! mount -t vfat -o ro,dirsync,noatime,uid=0,gid=0,fmask=0177,dmask=0077 "$BOOT_DEV" /media/boot; then
     rescue_shell "Failed to mount boot partition $BOOT_DEV read-only"
 fi
 

@@ -1,4 +1,5 @@
 import ctypes
+import hashlib
 import importlib.util
 from pathlib import Path
 import shutil
@@ -48,6 +49,26 @@ class StartupCommandTests(unittest.TestCase):
     def test_builder_startup_script_yields_kernel_command(self):
         self.assertEqual(self.find(builder.startup_script(CMDLINE)), (CMDLINE, PREFIX + 'zImage'))
 
+    def test_loader_accepts_the_line_that_surface_update_writes(self):
+        update = builder.update
+        rid = '0123456789ab'
+        prefix = '\\appliance\\' + rid + '\\'
+        arguments = 'console=tty0 appliance.release=' + rid
+        room = 1023 - len(update.kernel_line(rid, arguments, '1234-ABCD'))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for script in (builder.startup_script(CMDLINE), builder.startup_script(CMDLINE).replace('\n', '\r\n')):
+                for padding in ('', ' ' + 'x' * (room - 1)):
+                    (root / 'startup.nsh').write_bytes(script.encode())
+                    line = update.kernel_line(rid, arguments + padding, '1234-ABCD')
+                    update.activate(root, line)
+                    with self.subTest(length=len(line)):
+                        self.assertEqual(self.find((root / 'startup.nsh').read_bytes().decode()), (line, prefix + 'zImage'))
+                        self.assertEqual(update.selected(root), rid)
+        too_long = update.kernel_line(rid, arguments + ' ' + 'x' * room, '1234-ABCD')
+        self.assertIsNone(self.find(too_long + '\n'))
+        self.assertIsNone(update.named(too_long))
+
     def test_crlf_line_endings(self):
         self.assertEqual(self.find(builder.startup_script(CMDLINE).replace('\n', '\r\n')), (CMDLINE, PREFIX + 'zImage'))
 
@@ -72,6 +93,23 @@ class StartupCommandTests(unittest.TestCase):
         for first in (bad, '\\appliance\\'):
             with self.subTest(first):
                 self.assertIsNone(self.find(first + '\n' + CMDLINE + '\n'))
+
+
+class ReleasePayloadTests(unittest.TestCase):
+    def test_bundle_takes_the_signed_kernel_of_the_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory).resolve()
+            files = {'zImage': b'raw', 'zImage-efi': b'signed', 'initramfs': b'initramfs', 'rootfs.squashfs': b'rootfs',
+                     builder.update.DTB: b'dtb', 'manifest.json': b'{"id": "0123456789ab", "cmdline": "quiet"}'}
+            for name, data in files.items():
+                (release / name).write_bytes(data)
+            sums = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+            (release / 'SHA256SUMS').write_text(''.join(f'{value}  {name}\n' for name, value in sums.items()))
+            payloads, _, _ = builder.release_payloads(release)
+            self.assertEqual(payloads['zImage'].read_bytes(), b'signed')
+            (release / 'zImage-efi').unlink()
+            with self.assertRaisesRegex(ValueError, 'zImage-efi'):
+                builder.release_payloads(release)
 
 
 @unittest.skipUnless((LLVM / 'lld').exists() and PROVEN_SHELL.exists(), 'cached LLVM toolchain and proven shell required')

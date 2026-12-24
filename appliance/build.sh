@@ -6,7 +6,6 @@ HERE=$(dirname "$(realpath "$0")")
 REPO=$(dirname "$HERE")
 OUT=$(realpath -m "${1:-$HOME/.cache/surface-appliance/out}")
 RELEASES=$REPO/releases
-[ -s "$REPO/surface-known-hosts" ] || { echo "surface-known-hosts missing; see 'Set up SSH' in docs/install.md" >&2; exit 1; }
 
 "$HERE/build-kernel.sh" "$OUT"
 "$HERE/build-rootfs.sh" "$OUT"
@@ -14,7 +13,7 @@ RELEASES=$REPO/releases
 
 BASE_CMDLINE="console=ttyS0,115200n8 console=tty0 cpuidle.off=1 tegra_vde.skip_capture_cache_sync=1 tegra_vde.coded_buffer_min_kb=512"
 files=(kernel/zImage initramfs kernel/tegra30-microsoft-surface-rt{,-efi}.dtb rootfs.squashfs)
-extras=("$HERE/install/surface-install.sh" "$HERE/overlay/usr/sbin/surface-boot-select" "$REPO/surface-known-hosts")
+extras=("$HERE/install/surface-install.sh" "$HERE/overlay/usr/sbin/surface-boot-select")
 id=$( { (cd "$OUT" && sha256sum "${files[@]}"); cat "${extras[@]}"; echo "$BASE_CMDLINE"; } | sha256sum | cut -c1-12)
 dst=$RELEASES/$id
 if [ -d "$dst" ]; then
@@ -27,8 +26,12 @@ tmp=$RELEASES/.$id.tmp
 rm -rf "$tmp"
 mkdir -p "$tmp"
 for f in "${files[@]}"; do cp "$OUT/$f" "$tmp/"; done
-cp "${extras[@]:0:2}" "$tmp/"
-cp "${extras[2]}" "$tmp/known_hosts"
+cp "${extras[@]}" "$tmp/"
+# Signed with a new key each time, so it is not part of the id.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+PYTHONPATH=$HERE python3 -c 'import sys, pathlib, efi_kernel; efi_kernel.package(*map(pathlib.Path, sys.argv[1:]))' "$tmp/zImage" "$work"
+cp "$work/zImage.signed" "$tmp/zImage-efi"
 cat > "$tmp/manifest.json" <<EOF
 {
   "id": "$id",
@@ -39,7 +42,7 @@ cat > "$tmp/manifest.json" <<EOF
   "packages_lock_sha256": "$(sha256sum < "$HERE/packages.lock" | cut -d' ' -f1)"
 }
 EOF
-(cd "$tmp" && sha256sum zImage initramfs tegra30-microsoft-surface-rt{,-efi}.dtb rootfs.squashfs manifest.json \
-	surface-install.sh surface-boot-select known_hosts > SHA256SUMS)
+(cd "$tmp" && sha256sum zImage zImage-efi initramfs tegra30-microsoft-surface-rt{,-efi}.dtb rootfs.squashfs manifest.json \
+	surface-install.sh surface-boot-select > SHA256SUMS)
 mv "$tmp" "$dst"
 echo "published $dst"

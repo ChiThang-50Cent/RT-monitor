@@ -2,6 +2,7 @@
 alpine-base
 busybox-static
 doas
+dosfstools
 eudev
 eudev-openrc
 gstreamer

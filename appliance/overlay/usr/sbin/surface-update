@@ -1,0 +1,284 @@
+#!/usr/bin/python3
+"""Store releases on the boot partition and choose the one that surface-boot.efi starts.
+
+Usage, as root: surface-update status | select | install   (requests come on stdin)
+A release is complete once its SHA256SUMS exists, and startup.nsh only ever names a complete one.
+"""
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = Path('/media/boot')
+LOCK = '/run/surface-update.lock'
+DTB = 'tegra30-microsoft-surface-rt-efi.dtb'
+PAYLOAD = ['initramfs', 'rootfs.squashfs', DTB, 'zImage']
+ID = '(?:[0-9a-f]{12}|[0-9a-f]{24})'
+LINE_MAX = 1024  # surface-boot.c
+RESERVE = 4 * 1024 * 1024
+CHUNK = 1024 * 1024
+
+
+def kernel_prefix(release):
+    directory = f'\\appliance\\{release}\\'
+    return f'{directory}zImage initrd={directory}initramfs dtb={directory}{DTB} '
+
+
+def kernel_line(release, cmdline, uuid):
+    return f'{kernel_prefix(release)}{cmdline} efi=noruntime appliance.boot_uuid={uuid}'
+
+
+def named(line):
+    """Return the release that a kernel line starts, or None if it is not a line we would write."""
+    match = re.match(rf'\\appliance\\({ID})\\', line)
+    if (match and line.startswith(kernel_prefix(match[1])) and len(line) < LINE_MAX
+            and line.isascii() and line.isprintable()
+            and line.count('appliance.release=') == 1 and f'appliance.release={match[1]}' in line.split()):
+        return match[1]
+    return None
+
+
+def startup(root):
+    """Return startup.nsh as the bytes before, the text of, and the bytes after its kernel line."""
+    data = (root / 'startup.nsh').read_bytes()
+    match = re.search(rb'^\\appliance\\[^\n]*?(?=\r?$)', data, re.MULTILINE)
+    if match is None:
+        raise ValueError('startup.nsh has no \\appliance\\ line')
+    return data[:match.start()], match[0].decode('latin-1'), data[match.end():]
+
+
+def activate(root, line):
+    """Put line into startup.nsh in place: on FAT a rename can survive a power cut as an empty file."""
+    before, old, after = startup(root)
+    size = len(before) + len(old) + len(after)
+    data = ((before + line.encode() + after).rstrip(b'\n') + b'\n').ljust(size, b'\n')
+    fd = os.open(root / 'startup.nsh', os.O_WRONLY)
+    try:
+        if os.pwrite(fd, data, 0) != len(data):
+            raise OSError('short write to startup.nsh')
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def load(root, release):
+    """Return the hashes and kernel line of a stored release that can be selected."""
+    directory = root / 'appliance' / release
+    sums = {}
+    for entry in (directory / 'SHA256SUMS').read_text().splitlines():
+        sha, _, name = entry.partition('  ')
+        sums[name] = sha
+    line = (directory / 'command').read_text()
+    if sorted(sums) != PAYLOAD or named(line) != release or not all((directory / name).is_file() for name in PAYLOAD):
+        raise ValueError(f'release {release} is incomplete')
+    return sums, line
+
+
+def stored(root):
+    return [path.name for path in (root / 'appliance').iterdir() if re.fullmatch(ID, path.name) and path.is_dir()]
+
+
+def releases(root):
+    result = []
+    for release in sorted(stored(root)):
+        with contextlib.suppress(OSError, ValueError):
+            load(root, release)
+            result.append(release)
+    return result
+
+
+def selected(root):
+    try:
+        return named(startup(root)[1])
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def verify(directory, sums):
+    """Compare the files with their hashes, read from the disk and not from the page cache."""
+    for name, sha in sums.items():
+        with open(directory / name, 'rb') as stream:
+            os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != sha:
+                raise ValueError(f'{directory.name}/{name} is corrupt on disk')
+
+
+def select(root, release):
+    if not isinstance(release, str) or not re.fullmatch(ID, release):
+        raise ValueError('invalid release id')
+    try:
+        sums, line = load(root, release)
+    except FileNotFoundError:
+        raise ValueError(f'release {release} is not stored completely') from None
+    verify(root / 'appliance' / release, sums)
+    activate(root, line)
+
+
+def space(root):
+    """Return the free bytes and the cluster size."""
+    info = os.statvfs(root)
+    return info.f_bavail * info.f_frsize, info.f_frsize
+
+
+def status(root, running, space=space):
+    return {'running': running, 'selected': selected(root), 'releases': releases(root), 'free': space(root)[0]}
+
+
+def remount(mode):
+    subprocess.run(['mount', '-o', 'remount,' + mode, str(ROOT)], check=True)
+
+
+@contextlib.contextmanager
+def writable(lock=LOCK, remount=remount):
+    with open(lock, 'a') as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('another boot partition change is in progress') from None
+        remount('rw')
+        try:
+            yield
+        finally:
+            remount('ro')
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def store(path, chunks):
+    with open(path, 'wb') as out:
+        for chunk in chunks:
+            out.write(chunk)
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def read_header(stream, running, uuid):
+    """Return the id, kernel line, and file list of an install request."""
+    header = json.loads(stream.readline(65536))
+    if not isinstance(header, dict) or set(header) != {'id', 'cmdline', 'files'}:
+        raise ValueError('the header needs exactly id, cmdline, and files')
+    release, cmdline, files = header['id'], header['cmdline'], header['files']
+    if not isinstance(release, str) or not re.fullmatch(ID, release):
+        raise ValueError('invalid release id')
+    if release == running:
+        raise ValueError(f'release {release} is running')
+    if not isinstance(files, list) or not all(isinstance(entry, dict) and set(entry) == {'name', 'size', 'sha256'} for entry in files):
+        raise ValueError('each file needs exactly name, size, and sha256')
+    if len(files) != len(PAYLOAD) or any(name not in [entry['name'] for entry in files] for name in PAYLOAD):
+        raise ValueError('the files must be ' + ', '.join(PAYLOAD))
+    for entry in files:
+        if type(entry['size']) is not int or entry['size'] <= 0:
+            raise ValueError('invalid size of ' + entry['name'])
+        if not isinstance(entry['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', entry['sha256']):
+            raise ValueError('invalid sha256 of ' + entry['name'])
+    if not isinstance(cmdline, str) or 'appliance.boot_uuid=' in cmdline:
+        raise ValueError('invalid cmdline')
+    line = kernel_line(release, cmdline, uuid)
+    if named(line) != release:
+        raise ValueError('cmdline is too long, not printable ASCII, or does not name the release once')
+    return release, line, files
+
+
+def body(stream, entry):
+    """Yield the bytes of one file; fail at its end if they are not the announced ones."""
+    left, sha = entry['size'], hashlib.sha256()
+    while left:
+        chunk = stream.read(min(left, CHUNK))
+        if not chunk:
+            raise ValueError('the stream ended inside ' + entry['name'])
+        sha.update(chunk)
+        left -= len(chunk)
+        yield chunk
+    if sha.hexdigest() != entry['sha256']:
+        raise ValueError(entry['name'] + ' does not match its sha256')
+
+
+def install(root, stream, running, uuid, lock=LOCK, remount=remount, space=space):
+    appliance = root / 'appliance'
+    release, line, files = read_header(stream, running, uuid)
+    if (appliance / running / 'release.conf').exists():
+        raise ValueError('the running release is an extension; install a full release from the PC first')
+    if not (root / 'startup.nsh').exists():
+        raise ValueError('this Surface starts through U-Boot, and network updates need the internal EFI boot; see docs/operate.md')
+    startup(root)
+    with writable(lock, remount):
+        referenced = re.findall(rf'/appliance/({ID})/', (root / 'extlinux/extlinux.conf').read_text())
+        if release in referenced:
+            raise ValueError(f'extlinux.conf uses release {release}')
+
+        # From here on startup.nsh names the running release, so pruning cannot delete its target.
+        if selected(root) != running:
+            select(root, running)
+
+        for salvaged in root.glob('FSCK*.REC'):
+            salvaged.unlink()  # The initramfs repairs the file system after a power cut.
+        stale = [appliance / name for name in stored(root) if name not in {running, *referenced}]
+        free, cluster = space(root)
+
+        def clusters(sizes):
+            return sum(-(-size // cluster) * cluster for size in sizes)
+
+        available = free + clusters(path.stat().st_size for old in stale for path in old.iterdir()) - RESERVE
+        needed = clusters(entry['size'] for entry in files)
+        if needed > available:
+            raise ValueError(f'not enough space: need {needed} bytes, {max(available, 0)} available')
+        for old in stale:
+            # Without SHA256SUMS a half-deleted release cannot be selected.
+            (old / 'SHA256SUMS').unlink(missing_ok=True)
+            sync_dir(old)
+            shutil.rmtree(old)
+        sync_dir(appliance)
+
+        directory = appliance / release
+        directory.mkdir()
+        sync_dir(appliance)
+        for entry in files:
+            store(directory / entry['name'], body(stream, entry))
+        if stream.read(1):
+            raise ValueError('unexpected bytes after the last file')
+        store(directory / 'command', [line.encode()])
+        sync_dir(directory)
+        sums = {entry['name']: entry['sha256'] for entry in files}
+        verify(directory, sums)
+        store(directory / 'SHA256SUMS', [f'{sums[name]}  {name}\n'.encode() for name in PAYLOAD])
+        sync_dir(directory)
+        sync_dir(appliance)
+        activate(root, line)
+    return status(root, running, space)
+
+
+def main(arguments):
+    if arguments not in (['status'], ['select'], ['install']):
+        raise ValueError('usage: surface-update status|select|install')
+    options = dict(word.partition('=')[::2] for word in Path('/proc/cmdline').read_text().split())
+    running, uuid = options.get('appliance.release'), options.get('appliance.boot_uuid')
+    if not running or not uuid:
+        raise ValueError('this system is not a running appliance release')
+    if arguments == ['install']:
+        return install(ROOT, sys.stdin.buffer, running, uuid)
+    if arguments == ['select']:
+        request = json.loads(sys.stdin.buffer.read(4096))
+        if not isinstance(request, dict) or set(request) != {'id'}:
+            raise ValueError('the request needs exactly an id')
+        with writable():
+            select(ROOT, request['id'])
+    return status(ROOT, running)
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps(main(sys.argv[1:])))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f'surface-update: {error}')

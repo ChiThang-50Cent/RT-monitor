@@ -70,14 +70,10 @@ fi
 ident=/boot/appliance/identity
 # Wi-Fi provisioning may have created the directory already, so check for the keys themselves.
 if [ ! -f "$ident/ssh_host_ed25519_key" ] || [ ! -f "$ident/authorized_keys" ]; then
-	[ -f "$src/known_hosts" ] || die "release has no known_hosts to check the host key against"
 	rm -rf "$ident.tmp"
 	mkdir -p "$ident" "$ident.tmp"
-	for k in /etc/ssh/ssh_host_*_key; do
-		grep -qF "$(cut -d' ' -f2 "$k.pub")" "$src/known_hosts" || continue
-		cp "$k" "$k.pub" "$ident.tmp/"
-	done
-	[ -f "$ident.tmp/ssh_host_ed25519_key" ] || die "the ed25519 host key here does not match the pinned known_hosts"
+	# The PC reached this host through its pinned key, so this is the key it already trusts.
+	cp /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key.pub "$ident.tmp/"
 	cp /home/user/.ssh/authorized_keys "$ident.tmp/authorized_keys"
 	sync
 	mv "$ident.tmp"/* "$ident/"
@@ -105,5 +101,4 @@ fi
 
 [ "$before" = "$(nura_sums)" ] || die "Nura boot files changed during install"
 echo "staged appliance-$id; Nura boot files unchanged"
-echo "on the PC, set BOOT_UUID=$boot_uuid in device.conf"
 grep -E '^(DEFAULT|LABEL) ' "$conf"

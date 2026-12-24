@@ -83,7 +83,7 @@ test -u /target/usr/bin/doas
 
 # Ensure critical permissions
 mkdir -p /target/media/boot /target/run /target/var/run /target/home/user
-chmod 755 /target/usr/sbin/surface-boot-select /target/usr/sbin/surface-net-recover /target/usr/libexec/surface-idle
+chmod 755 /target/usr/sbin/surface-boot-select /target/usr/sbin/surface-update /target/usr/sbin/surface-net-recover /target/usr/libexec/surface-idle
 chmod 400 /target/etc/doas.conf
 chmod 640 /target/etc/shadow
 chmod 600 /target/etc/ssh/sshd_config

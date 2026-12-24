@@ -2,6 +2,7 @@
 """Build an immutable internal EFI bundle from a full release, or as an extension over the frozen base."""
 import argparse
 import hashlib
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -10,15 +11,21 @@ import shutil
 import stat
 import subprocess
 import tempfile
-import efi_kernel
 import package_payload
 
 HERE = Path(__file__).resolve().parent
 RELEASES = HERE.parent / 'releases'
-EFI_DTB = 'tegra30-microsoft-surface-rt-efi.dtb'
-spec = importlib.util.spec_from_file_location('internal_efi_pc', HERE / 'install/internal-efi-pc.py')
-efi = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(efi)
+
+
+def load_script(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+efi = load_script('internal_efi_pc', HERE / 'install/internal-efi-pc.py')
+update = load_script('surface_update', HERE / 'overlay/usr/sbin/surface-update')
 
 
 def copy(source, destination):
@@ -28,8 +35,11 @@ def copy(source, destination):
 
 
 def startup_script(cmdline):
-    """Return startup.nsh; surface-boot.efi runs its kernel line, the fallback shell runs all of it."""
-    return 'echo -off\necho SURFACE INTERNAL EFI APPLIANCE\nfor %a run (0 9)\n  if exist fs%a:\\surface-appliance-internal.id then\n    fs%a:\n    goto boot\n  endif\nendfor\necho ERROR: Internal volume not found.\ngoto end\n:boot\n' + cmdline + '\necho ERROR: Kernel returned. Status %lasterror%\n:end\n'
+    """Return startup.nsh; surface-boot.efi runs its kernel line, the fallback shell runs all of it.
+
+    The padding lets surface-update write another kernel line in place without changing the file size.
+    """
+    return ('echo -off\necho SURFACE INTERNAL EFI APPLIANCE\nfor %a run (0 9)\n  if exist fs%a:\\surface-appliance-internal.id then\n    fs%a:\n    goto boot\n  endif\nendfor\necho ERROR: Internal volume not found.\ngoto end\n:boot\n' + cmdline + '\necho ERROR: Kernel returned. Status %lasterror%\n:end\n').ljust(1024, '\n')
 
 
 def build_payloads(work, base, package):
@@ -61,7 +71,7 @@ def build_payloads(work, base, package):
             raise ValueError('extension contains special file: ' + str(path))
         if path.name.startswith('.wh.'):
             raise ValueError('extension whiteouts are not supported')
-    modes = {'etc/doas.conf': 0o400, 'etc/shadow': 0o640, 'etc/ssh/sshd_config': 0o600, 'usr/sbin/surface-boot-select': 0o755, 'usr/sbin/surface-net-recover': 0o755, 'usr/libexec/surface-idle': 0o755, 'home/user': 0o755, 'home/user/display_receiver.py': 0o755}
+    modes = {'etc/doas.conf': 0o400, 'etc/shadow': 0o640, 'etc/ssh/sshd_config': 0o600, 'usr/sbin/surface-boot-select': 0o755, 'usr/sbin/surface-update': 0o755, 'usr/sbin/surface-net-recover': 0o755, 'usr/libexec/surface-idle': 0o755, 'home/user': 0o755, 'home/user/display_receiver.py': 0o755}
     for name, mode in modes.items():
         path = overlay / name
         if path.exists():
@@ -110,18 +120,17 @@ def reuse_payloads(bundle):
     return payloads, inventory, inputs
 
 
-def release_payloads(release, work):
+def release_payloads(release):
     """Take the payload of a full release from build.sh; return payload paths, input identity, and kernel arguments."""
     release = release.expanduser().resolve()
     sums = {name: sha for sha, name in (line.split() for line in (release / 'SHA256SUMS').read_text().splitlines())}
-    for name in ('manifest.json', 'rootfs.squashfs', 'initramfs', 'zImage', EFI_DTB):
+    for name in ('manifest.json', 'rootfs.squashfs', 'initramfs', 'zImage-efi', update.DTB):
         if name not in sums or efi.file_state(release / name) != sums[name]:
             raise ValueError('release file missing or changed: ' + name)
     source = json.loads((release / 'manifest.json').read_text())
-    payloads = {name: release / name for name in ('rootfs.squashfs', 'initramfs', EFI_DTB)}
-    payloads['zImage'] = efi_kernel.package(release / 'zImage', work)
-    inputs = {'source_release_id': source['id'], 'source_kernel_sha256': sums['zImage']}
-    return payloads, inputs, source['cmdline'].split() + ['efi=noruntime']
+    payloads = {name: release / name for name in ('rootfs.squashfs', 'initramfs', update.DTB)}
+    payloads['zImage'] = release / 'zImage-efi'
+    return payloads, {'source_release_id': source['id']}, source['cmdline'].split()
 
 
 def build(out, payload_from=None, release=None):
@@ -140,14 +149,14 @@ def build(out, payload_from=None, release=None):
         work = Path(temporary)
         inventory = None
         if release is not None:
-            payloads, inputs, args = release_payloads(release, work)
+            payloads, inputs, args = release_payloads(release)
         else:
             if payload_from is None:
                 payloads, inventory, inputs = build_payloads(work, base, package)
             else:
                 payloads, inventory, inputs = reuse_payloads(payload_from)
             proven_line = next(line for line in (package / 'startup.nsh').read_text().splitlines() if line.startswith('\\zImage '))
-            args = proven_line.split()[3:]
+            args = [arg for arg in proven_line.split()[3:] if arg != 'efi=noruntime']
         artifact = work / 'bundle'
         artifact.mkdir()
         shared = {name: package / name for name in original['output_sha256'] if name.startswith('EFI/')}
@@ -180,9 +189,11 @@ def build(out, payload_from=None, release=None):
         marker.write_text(f'surface-internal-efi-v1 {rid}\n')
         add(marker, marker.name, 20)
         args = [f'appliance.release={rid}' if arg.startswith('appliance.release=') else arg for arg in args]
-        args.append(f'appliance.boot_uuid={efi.boot_uuid()}')
-        prefix = '\\' + namespace.replace('/', '\\') + '\\'
-        cmdline = prefix + 'zImage initrd=' + prefix + 'initramfs dtb=' + prefix + 'tegra30-microsoft-surface-rt-efi.dtb ' + ' '.join(args)
+        cmdline = update.kernel_line(rid, ' '.join(args), efi.boot_uuid())
+        if release is not None:
+            command = work / 'command'
+            command.write_text(cmdline)
+            add(command, namespace + '/command', 10)
         startup = work / 'startup.nsh'
         startup.write_text(startup_script(cmdline))
         add(startup, 'startup.nsh', 30)

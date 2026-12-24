@@ -15,7 +15,7 @@ import sys
 
 BASE_ID = '6258b2a5368a'
 BASE_SHA = '48e1fb2c68aade6b2ae28faa14482ed332f67bcd27a2a3dc27449d3eae13516f'
-DEVICE_CONF = Path(__file__).resolve().parents[2] / 'device.conf'
+DEVICE_CONF = Path(__file__).resolve().parents[2] / 'device/device.conf'
 FULL_FORMAT = 'surface-full-efi-v1'
 RESERVE = 15 * 1024 * 1024
 LAYOUT = ('extlinux/extlinux.conf', 'vmlinuz', 'initramfs', 'dtbs/tegra30-microsoft-surface-rt.dtb')
@@ -26,7 +26,7 @@ def boot_uuid():
     try:
         text = DEVICE_CONF.read_text()
     except FileNotFoundError:
-        raise ValueError(f'{DEVICE_CONF} missing; copy device.conf.example and set BOOT_UUID') from None
+        raise ValueError(f'{DEVICE_CONF} missing; run ./surface setup') from None
     match = re.search(r'^BOOT_UUID=([0-9A-F]{4}-[0-9A-F]{4})$', text, re.MULTILINE)
     if match is None:
         raise ValueError(f'BOOT_UUID in {DEVICE_CONF} must look like 1234-ABCD')
@@ -149,6 +149,8 @@ def load_bundle(root):
     expected = {namespace + name: sha for name, sha in identity['payload_sha256'].items()}
     expected.update(identity['shared_sha256'])
     expected_names = set(expected) | {namespace + 'SHA256SUMS', 'startup.nsh', 'surface-appliance-internal.id'}
+    if is_full(manifest):
+        expected_names.add(namespace + 'command')
     if set(actual) != expected_names or any(actual[name] != sha for name, sha in expected.items()):
         raise ValueError('payload does not match release identity')
     by_name = {entry['target']: safe_path(root, entry['source']) for entry in manifest['files']}
@@ -167,6 +169,8 @@ def load_bundle(root):
     startup = by_name['startup.nsh'].read_text()
     if manifest['cmdline'] not in startup.splitlines() or 'surface-appliance-usb.id' in startup:
         raise ValueError('startup does not select internal release')
+    if is_full(manifest) and by_name[namespace + 'command'].read_text() != manifest['cmdline']:
+        raise ValueError('command and startup differ')
     return manifest
 
 

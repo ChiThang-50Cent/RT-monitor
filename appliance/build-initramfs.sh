@@ -37,25 +37,6 @@ if [ ! -f "$MODULES_DEP" ]; then
     exit 1
 fi
 
-BB_VER=$(awk '$1=="busybox-static"{print $2}' "$LOCK_FILE")
-BB_SHA=$(awk '$1=="busybox-static"{print $3}' "$LOCK_FILE")
-if [ -z "$BB_VER" ] || [ -z "$BB_SHA" ]; then
-    echo "busybox-static not found in $LOCK_FILE" >&2
-    exit 1
-fi
-
-BB_APK="$CACHE_DIR/busybox-static-$BB_VER.apk"
-if [ ! -f "$BB_APK" ]; then
-    echo "busybox-static apk missing at $BB_APK" >&2
-    exit 1
-fi
-
-ACTUAL_BB_SHA=$(sha256sum "$BB_APK" | awk '{print $1}')
-if [ "$ACTUAL_BB_SHA" != "$BB_SHA" ]; then
-    echo "busybox-static checksum mismatch ($ACTUAL_BB_SHA != $BB_SHA)" >&2
-    exit 1
-fi
-
 WORK=$(mktemp -d /tmp/surface-initfs.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -64,16 +45,26 @@ mkdir -p "$INITFS/bin" "$INITFS/sbin" "$INITFS/dev" "$INITFS/proc" "$INITFS/sys"
          "$INITFS/media/boot" "$INITFS/ro_squash" "$INITFS/ro_base" "$INITFS/ro_extension" "$INITFS/overlay_tmpfs" "$INITFS/sysroot" \
          "$INITFS/lib/modules/$REL"
 
-echo "Extracting busybox-static..."
-tar -xf "$BB_APK" -C "$WORK" bin/busybox.static
-mv "$WORK/bin/busybox.static" "$INITFS/bin/busybox"
-chmod 755 "$INITFS/bin/busybox"
+# Usage: extract PACKAGE FILE DESTINATION
+extract() {
+    local version sha apk
+    read -r version sha < <(awk -v name="$1" '$1==name{print $2, $3}' "$LOCK_FILE") || { echo "$1 not found in $LOCK_FILE" >&2; return 1; }
+    apk="$CACHE_DIR/$1-$version.apk"
+    echo "$sha  $apk" | sha256sum -c --quiet || return 1
+    tar -xf "$apk" -C "$WORK" "$2" || return 1
+    install -D -m 755 "$WORK/$2" "$INITFS/$3"
+}
+
+echo "Extracting busybox and fsck.fat..."
+extract busybox-static bin/busybox.static bin/busybox
+extract dosfstools sbin/fsck.fat sbin/fsck.fat
+extract musl lib/ld-musl-armhf.so.1 lib/ld-musl-armhf.so.1
 
 APPLETS=(
     "[" "[[" "ash" "sh" "mount" "umount" "mkdir" "rm" "rmdir" "cp" "mv" "ls" "cat"
     "echo" "grep" "egrep" "awk" "sed" "cut" "tr" "head" "tail" "sleep" "mknod"
     "blkid" "findfs" "switch_root" "modprobe" "insmod" "rmmod" "lsmod"
-    "sha256sum" "date" "sync" "test" "true" "false"
+    "sha256sum" "date" "sync" "test" "true" "false" "od"
 )
 
 for applet in "${APPLETS[@]}"; do

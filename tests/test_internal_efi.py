@@ -75,6 +75,8 @@ class InternalEfiTransactionTests(unittest.TestCase):
         contents['surface-appliance-internal.id'] = f'surface-internal-efi-v1 {self.rid}\n'.encode()
         cmdline = f'\\appliance\\{self.rid}\\zImage appliance.release={self.rid} efi=noruntime'
         contents['startup.nsh'] = ('if exist surface-appliance-internal.id then\n' + cmdline + '\n').encode()
+        if self.full:
+            contents[ns + 'command'] = cmdline.encode()
         entries = []
         for name, data in contents.items():
             put(self.bundle, 'payload/' + name, data)
@@ -355,7 +357,7 @@ class DeviceConfTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             conf = Path(directory) / 'device.conf'
             with patch.object(efi, 'DEVICE_CONF', conf):
-                with self.assertRaisesRegex(ValueError, 'device.conf.example'):
+                with self.assertRaisesRegex(ValueError, 'surface setup'):
                     efi.boot_uuid()
                 for text in ('BOOT_UUID=\n', 'BOOT_UUID=1234-abcd\n', 'BOOT_UUID=1234-ABCD-1\n', '# BOOT_UUID=1234-ABCD\n'):
                     conf.write_text(text)
