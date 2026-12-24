@@ -10,11 +10,7 @@ SURFACE="-i $HOME/.ssh/surface_omp -o UserKnownHostsFile=$PWD/surface-known-host
 
 ## Power on the Surface
 
-For an internal EFI installation that has passed the cold-boot checks in [Install internal EFI](internal-efi.md), press and release **Power**. Leave the ethernet adapter connected. No APX cable, boot USB, Volume button, or menu selection should be needed.
-
-Release `16e87bd88729a4fc5393e3a5` passed this check on 2026-12-19: Power only, about 33 seconds to the display. A new bundle remains a candidate until its own cold boot succeeds. Building a bundle does not install it or prove that the firmware selects it.
-
-The preserved base release and the APX recovery path still use RAM U-Boot:
+If you followed the [installation guide](install.md), load RAM U-Boot over the cable:
 
 1. With the Surface fully off, hold **Volume Up**, press **Power** for about 2 seconds, release Power, then release Volume Up about 2 seconds later. The panel stays black in APX mode.
 2. Connect the Surface's USB port to the PC with the A-to-A cable. `lsusb -d 0955:7130` must keep showing the device. If it appears and vanishes after about 5 seconds, power off fully and repeat step 1.
@@ -28,6 +24,8 @@ The preserved base release and the APX recovery path still use RAM U-Boot:
 
 4. In the boot menu, select **boot Linux from internal storage**. Use the volume buttons to move and the power button to select.
 5. Unplug the A-to-A cable and plug in the USB ethernet adapter.
+
+The developer's Surface uses the [internal EFI boot chain](internal-efi.md) instead: leave the ethernet adapter connected, then press and release **Power**. The display is up in about 33 seconds (release `16e87bd88729a4fc5393e3a5`, 2026-12-19). RAM U-Boot stays the recovery path there.
 
 The PC service `surface-display.service` connects once the network is up. GNOME shows the Surface monitor only while the Surface is connected: the monitor appears when the receiver starts. If the connection is lost, the monitor is removed after about 15 s.
 
@@ -53,7 +51,7 @@ A loose contact can make the adapter disconnect and reappear several times in a 
 
 ## Connect over built-in Wi-Fi
 
-Use an image built with the optional Wi-Fi service and [provision its boot identity configuration](install.md#provision-optional-wi-fi-debugging). The WPA-PSK helper does not retrieve saved host passwords. Missing credentials leave Wi-Fi disabled.
+Every current build contains the Wi-Fi service. To use it, [provision its configuration](install.md#provision-optional-wi-fi-debugging) on the boot partition. The WPA-PSK helper does not retrieve saved host passwords. Missing credentials leave Wi-Fi disabled.
 
 1. Find the DHCP lease for `surface-rt` in the AP or router lease table. If the hostname is absent, identify the device by its WLAN MAC address through a root console. Do not assume a fixed address or trust an SSH key discovered by scanning.
 2. Set `WIFI_IP` to that lease and connect with the existing Surface key pin:
@@ -88,8 +86,7 @@ rc-service surface-wifi stop
 
 Restart reloads the boot configuration. Stop terminates and reaps both clients, removes runtime credentials, and clears only `mlan0`. A missing or invalid source file disables Wi-Fi until restart. Parser and DHCP output stays in root-only `/run/surface-wifi/diagnostics.log` and can contain sensitive information. Do not publish that log or dump the configuration. Kernel diagnostics may require the root console too.
 
-Local image checks do not prove physical Wi-Fi. Before relying on it, record successful firmware initialization, `mlan0` enumeration, WPA association, a non-overlapping DHCP lease, and strict-key SSH with USB Ethernet absent. Then check AP loss and recovery, bad credentials without blocked boot, repeated service restart and stop without leftover clients, and a cold boot. Reconnect Ethernet and confirm the existing display stream still works. Until those checks run on the Surface, hardware Wi-Fi remains unverified.
-
+Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA association, a DHCP lease, and strict-key SSH with USB Ethernet unplugged. Not tested there: recovery after the access point disappears, wrong credentials, and repeated service restarts. The current build has an older Wi-Fi firmware package than the tested one, so repeat the first checks after you install it.
 
 ## Read the idle screen
 
@@ -118,7 +115,7 @@ Touch works only while the lit idle screen is showing. It does nothing during st
 
 ## Control the screen and shut down
 
-These controls require the new confirmed-power-control release. The preserved base release `6258b2a5368a` does not implement them.
+Every current build has these controls. The old base release `6258b2a5368a` alone does not.
 
 - Press and release **Power** before 3 seconds to toggle the backlight. Linux and the network stay running. This is not suspend.
 - Hold **Power** for about 3 seconds to request shutdown. Release it when the confirmation appears. The original release does not cancel.
@@ -144,11 +141,11 @@ Do not use a forced power cut to shut down Nura. Nura writes to its ext4 partiti
 
 	The command prints `DEFAULT surface-rt`.
 
-2. Power off the appliance, then use the **APX and RAM U-Boot recovery path** under [Power on the Surface](#power-on-the-surface). Select **boot Linux from internal storage**. Nura starts. To undo the internal EFI installation itself, restore its backup as described in [Install internal EFI](internal-efi.md).
+2. Power off the appliance, then load RAM U-Boot as described under [Power on the Surface](#power-on-the-surface). Select **boot Linux from internal storage**. Nura starts. To undo an internal EFI installation itself, restore its backup as described in [Internal EFI boot](internal-efi.md#restore-the-previous-boot-files).
 
 ## Switch from Nura to the appliance
 
-This procedure selects a full release already listed in extlinux. An internal EFI extension ID is not an extlinux label. To install that release, follow [Install internal EFI](internal-efi.md) instead.
+This procedure selects a release that `surface-install.sh` added to extlinux. The 24-digit ID of an internal EFI bundle is not an extlinux label. To install a bundle, follow [Internal EFI boot](internal-efi.md) instead.
 
 1. Shut down Nura with `sudo poweroff`.
 2. Enter APX mode, connect the A-to-A cable, and run `appliance/load-uboot.sh`.
@@ -184,9 +181,7 @@ The restored file has no appliance entries. The release files stay in `/boot/app
 
 ## Update the appliance
 
-For an internal EFI extension release, use [Install internal EFI](internal-efi.md) to build and install another verified bundle. Preserve `6258b2a5368a`; extension releases depend on that frozen base.
-
-The following procedure builds a full release for the RAM U-Boot path:
+For a Surface that starts with the Power button alone, follow [Internal EFI boot](internal-efi.md) instead.
 
 1. Change the code. Files under `appliance/overlay/` change only the root filesystem. `surface-kernel.config` and the kernel patch change the kernel.
 2. Build a new release. The command prints the new `<id>`:
@@ -212,7 +207,7 @@ Old releases stay on the boot partition. To delete one, run this on Nura:
 sudo rm -r /boot/appliance/<old-id>
 ```
 
-Delete only releases that are not the current default, not listed in `/boot/extlinux/extlinux.conf`, and not required as a base by an installed extension. In particular, keep `6258b2a5368a`.
+Delete only releases that are not the current default and not listed in `/boot/extlinux/extlinux.conf`. On the developer's Surface, also keep `6258b2a5368a` while an extension is installed; the extension does not start without it.
 
 ## Check the stream
 

@@ -1,24 +1,24 @@
 # Install RT-monitor
 
-This guide turns a Microsoft Surface RT into a second monitor for a Linux PC. You build a small OS on the PC and add it to the Surface next to an existing Nura (postmarketOS) installation. Nura stays installed as the fallback.
+This guide turns a Microsoft Surface RT into a second monitor for a Linux PC. You download or build a small OS on the PC and add it to the Surface next to an existing Nura (postmarketOS) installation. Nura stays installed as the fallback.
 
-Plan two to three hours, mostly downloads and one kernel build.
+Plan two to three hours if you build the OS yourself, mostly downloads and one kernel build. The prebuilt OS saves about 2.5 GB of downloads and the kernel build.
 
 ## Before you start
 
 Know these limits first:
 
-- **Every cold start needs the PC and a USB cable.** The Surface's own firmware does not start this OS. After each full power-off you load a boot loader over USB, which takes about a minute. The Surface can stay on; its screen turns off by itself. The developer's device boots without a cable, but that setup [cannot be reproduced from this repository](internal-efi.md).
+- **Every cold start needs the PC and a USB cable.** The Surface's own firmware does not start this OS. After each full power-off you load a boot loader over USB, which takes about a minute. The Surface can stay on; its screen turns off by itself. The developer's device boots without a cable, but the tools to do that on another Surface [are not finished](internal-efi.md#what-another-surface-still-needs).
 - **Installing Nura erases Windows RT.** RT-monitor itself never formats or repartitions the Surface.
 - **The boot data comes from one device.** `bootloader/surface-rt.bct` describes the memory of the developer's Surface. A unit with different memory chips may not start U-Boot with it. It is only loaded into RAM, so a power-off undoes it.
-- **What was tested:** the build from an empty Ubuntu 26.04 system, and the installer against the boot partition of the official Nura image `20261217-1755`. The hardware runs an earlier build of the same OS with slightly different package versions. This exact path has not yet been completed on a second Surface. Please [report](https://github.com/ChiThang-50Cent/RT-monitor/issues) how it goes.
+- **What was tested:** the build from an empty Ubuntu 26.04 system, and the installer against the boot partition of the official Nura image `20261217-1755`. The current OS also starts in an emulator up to an SSH login, with a kernel built for the emulator. The developer's Surface runs an earlier build with other package versions, such as GStreamer 1.28.7 instead of 1.28.3. Nobody has completed this exact path on a Surface yet. Please [report](https://github.com/ChiThang-50Cent/RT-monitor/issues) how it goes.
 
 You need this hardware:
 
 - A Microsoft Surface RT, the first model with Tegra 3. Surface 2 does not work.
 - A USB ethernet adapter that Linux supports, and an ethernet cable to the PC. The tested adapter is `35b5:3500`.
 - A USB A-to-A cable.
-- A PC with an NVIDIA GPU, a free wired ethernet port, and about 25 GB of free disk space.
+- A PC with an NVIDIA GPU, a free wired ethernet port, and about 25 GB of free disk space. The prebuilt OS needs only about 1 GB.
 
 The PC runs GNOME on Wayland. The tested system is Ubuntu 26.04 on x86-64; the build scripts use its package names. Install the tools:
 
@@ -39,21 +39,58 @@ GST_REGISTRY=/dev/null gst-inspect-1.0 nvh264enc | head -3
 
 ## 1. Prepare the PC
 
-Clone the repository to any directory and run the preparation script:
+Clone the repository to any directory:
 
 ```sh
 git clone https://github.com/ChiThang-50Cent/RT-monitor.git
 cd RT-monitor
+```
+
+Then either download the prebuilt files or prepare to build them. All commands in this guide run from this directory.
+
+### Use the prebuilt files
+
+The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.1.0-alpha.1) contains the OS `6d9137e98e52` and the tested U-Boot. Download and check both, and fetch the tool that loads U-Boot:
+
+```sh
+git checkout v0.1.0-alpha.1
+mkdir -p releases u-boot
+cd releases
+url=https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.1.0-alpha.1
+curl -fL --remote-name-all "$url"/{SHA256SUMS,rt-monitor-6d9137e98e52.tar,u-boot-dtb-tegra.bin}
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xf rt-monitor-6d9137e98e52.tar
+mv u-boot-dtb-tegra.bin ../u-boot/
+cd ..
+
+git clone https://github.com/tofurky/tegra30_debrick.git
+git -C tegra30_debrick checkout 7b4356720d39e54295f6c509321c41df9c5752f3
+git -C tegra30_debrick submodule update --init
+python3 -m venv .venv
+.venv/bin/pip install pyusb
+```
+
+`sha256sum` must report `OK` for both files. Your `<id>` in the rest of this guide is `6d9137e98e52`.
+
+### Or prepare to build
+
+```sh
 appliance/prepare.sh
 ```
 
 It downloads the pinned kernel source, compiler, boot tools, and Alpine packages, about 2.5 GB, and builds the U-Boot boot loader. It does not need `sudo` and does not touch the Surface. If a download fails, run it again.
 
-If it reports that a package `was replaced on the Alpine mirror`, Alpine has published a newer build within the same stable release. Pin the current versions and continue:
+If it reports that a package `was replaced on the Alpine mirror`, Alpine has published a newer build within the same stable release. The experimental release keeps the pinned packages. Unpack them and run `prepare.sh` again:
 
 ```sh
-appliance/lock.sh --refresh
+curl -fLO https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.1.0-alpha.1/alpine-3.24-packages.tar
+mkdir -p ~/.cache/surface-appliance
+tar -xf alpine-3.24-packages.tar -C ~/.cache/surface-appliance
 ```
+
+To move to the current versions instead, run `appliance/lock.sh --refresh`. Nobody has tested that set.
+
+If the kernel source is no longer available, download `linux-grate.tar.gz` from the same release to `~/.cache/surface-kbuild/`.
 
 ## 2. Load U-Boot on the Surface
 
@@ -75,7 +112,7 @@ U-Boot runs from memory. Nothing on the Surface has changed yet.
 > [!WARNING]
 > Run `load-uboot.sh` only while the Surface is in APX mode. If `lsusb` shows the device and it vanishes after about 5 seconds, power off fully and start again.
 
-If the script reports a checksum mismatch, your compiler produced a different binary than the tested one. Use the versions from Ubuntu 26.04.
+If the script reports a checksum mismatch, your compiler produced a different binary than the tested one. Use the `u-boot-dtb-tegra.bin` from the experimental release, or the compiler versions from Ubuntu 26.04.
 
 ## 3. Install Nura on the Surface
 
@@ -131,20 +168,28 @@ surface true
 
 The last command must finish without a question. The new OS takes over this host key, so `surface-known-hosts` stays valid. Git ignores the file.
 
-## 6. Build the OS
+## 6. Get the OS ready
+
+With the prebuilt OS, add your Surface's host key. The installer checks it before it copies the Surface's SSH identity:
+
+```sh
+cp surface-known-hosts releases/6d9137e98e52/known_hosts
+```
+
+Otherwise build the OS:
 
 ```sh
 appliance/build.sh
 ```
 
-The first run compiles a kernel, which took about 11 minutes on the tested PC. Later runs skip it. The last line names the release, for example `published /home/you/surface-releases/0123456789ab`. Below, `<id>` stands for that last part.
+The first run compiles a kernel, which took about 11 minutes on the tested PC. Later runs skip it. The last line names the release, for example `published /home/you/RT-monitor/releases/0123456789ab`. Below, `<id>` stands for that last part.
 
 ## 7. Copy the OS to the Surface
 
 ```sh
 surface mkdir -p appliance-release
 scp -r -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
-	~/surface-releases/<id> user@10.42.0.2:appliance-release/
+	releases/<id> user@10.42.0.2:appliance-release/
 ssh -t -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts user@10.42.0.2 \
 	sudo sh appliance-release/<id>/surface-install.sh appliance-release/<id>
 ```
@@ -230,8 +275,8 @@ Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wi
 	sync
 	```
 
-	The image builder and bundle installer do not perform this step. FAT does not enforce per-file modes or encrypt secrets. The initramfs mounts the boot volume root-only with `fmask=0177,dmask=0077`, and the service copies the config into root-only `/run/surface-wifi` with mode `0600`.
+	The build scripts and installers do not perform this step. FAT does not enforce per-file modes or encrypt secrets. The initramfs mounts the boot volume root-only with `fmask=0177,dmask=0077`, and the service copies the config into root-only `/run/surface-wifi` with mode `0600`.
 
 3. Install the image as described above, then follow [Connect over built-in Wi-Fi](operate.md#connect-over-built-in-wi-fi). Without a configuration, Wi-Fi stays disabled. An absent device, unavailable AP, or bad credentials cannot delay SSH or the display runlevel.
 
-Hardware Wi-Fi remains unverified until a separately authorized Surface boot proves firmware load, association, DHCP, pinned SSH without USB Ethernet, reconnect, and cold-boot recovery. Building an image does not establish any of those results.
+On the developer's Surface, Wi-Fi joined the network, got a DHCP lease, and accepted pinned SSH with USB Ethernet unplugged (October 2026). Recovery after the access point disappears has not been tested. Neither has Wi-Fi in the current build, which has an older Wi-Fi firmware package.

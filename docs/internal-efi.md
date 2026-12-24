@@ -3,30 +3,112 @@
 This is how the developer's own Surface boots without a cable: press **Power**, and the display is up in about 33 seconds.
 
 > [!IMPORTANT]
-> You cannot reproduce this from a clone. It needs a frozen base image and a patched EFI boot chain that are not in Git. Some of those files are not this project's to redistribute. Everyone else should follow [Install RT-monitor](install.md).
+> The build and install steps below work only for the developer's Surface today. They need boot files that are not in Git, and some of those are not this project's to redistribute. On any other Surface, follow [Install RT-monitor](install.md). [What another Surface still needs](#what-another-surface-still-needs) lists the gaps.
 
-This procedure applies to the tested Surface with the preserved appliance release `6258b2a5368a` and the EFI chain already proven on its rescue USB. Keep that USB unchanged. This is not a firmware update or a general Surface RT installer.
+## How it works
 
-The new release contains a small read-only extension over the checked base image. It does not replace or delete the base. The tested boot partition has only 110144 KiB free, so a second full image does not fit.
+The Surface RT starts only software that Microsoft signed. The boot chain therefore passes through several programs:
 
-The build also requires retained local inputs that Git does not contain. Preserve `nura/coldboot/nv-efi-kernel-probe/manifest.json` and its complete `package/`, the frozen `~/surface-releases/6258b2a5368a/rootfs.squashfs`, and the matching `~/.cache/surface-appliance/out/kernel/` build output. The builder verifies the retained EFI package and base hashes. A fresh clone alone cannot reconstruct this device-specific release. Do not commit device backups or private recovery material.
+1. The firmware starts Microsoft's Windows Boot Manager, which it trusts.
+2. A debug policy, installed once from a USB stick, lets the Boot Manager start a program that Microsoft did not sign.
+3. That program is [BootShim](https://github.com/Evan-Haug/surface-rt-linux-bootshim). When the firmware refuses a file as a security violation, BootShim loads the file itself.
+4. `surface-boot.efi`, from this repository, starts the kernel. It replaced an EFI shell that waited about 130 seconds, which cut the cold boot from about 169 to 33 seconds.
+5. The kernel starts the appliance OS.
 
-The extension includes optional built-in Wi-Fi for LAN-local SSH. Its packages stay pinned to the Alpine edge versions of the frozen base, in `appliance/packages-6258b2a5368a.lock`. Alpine has removed many of those files, so the build works only with a preserved `~/.cache/surface-appliance/apks/`. The extension installs signed APK additions in scratch against the frozen package database. Existing packages cannot upgrade. The image retains only `mrvl/sd8797_uapsta.bin.zst` from the added firmware packages, with the matching [NXP redistribution notice](https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260916/LICENSES/LICENCE.NXP). No firmware blob belongs in Git.
+BootShim helps only when the refusal is a security violation. A kernel that is not a well-formed signed file is refused as invalid, and the boot stops. `appliance/efi_kernel.py` therefore signs the kernel. The firmware does not have to trust the key, so each build makes a new one and throws it away.
 
-1. From the PC checkout, build the bundle:
+A Surface that is prepared like this accepts untrusted boot software. Do not keep sensitive data on it.
+
+## What another Surface still needs
+
+The chain does not depend on anything unique to the developer's device, so it should work on another Surface RT. Nobody has tried. These parts are missing:
+
+| Gap | Planned change |
+| --- | --- |
+| The installer requires `extlinux/extlinux.conf`, which a fresh Nura installation does not have | Drop that requirement for full bundles |
+| The build needs the Surface's SSH host key, which a new device cannot supply before its first boot | Create the keys on the PC and install them with the bundle |
+| No tool collects the boot files | Download what is public, and check the Microsoft files that the user supplies |
+| The steps for the one-time USB unlock are not written | Add them to the installation guide |
+
+The boot files come from these places:
+
+| File | Source | Can this project ship it? |
+| --- | --- | --- |
+| Windows Boot Manager, its two fonts, the boot configuration template, and the debug policy | The [Tegra Jailbreak USB](https://windows-rt-devices.gitbook.io/windows/tools/tegra-jailbreak-usb) package | No, they belong to Microsoft |
+| BootShim | [Its v1.0.0 release](https://github.com/Evan-Haug/surface-rt-linux-bootshim/releases/tag/v1.0.0), GPL-2.0. The developer's Surface runs a build that only adds logging. | Yes, with its source |
+| The EFI shell that `surface-boot.efi` falls back to | An OpenRT image of about 1 GB | Unclear, so it should be downloaded from there |
+| `surface-boot.efi`, kernel, and OS | This repository | Yes, except that `surface-boot.efi` contains the shell above |
+
+About the USB unlock:
+
+- It needs a USB stick, but no cable to the PC and no Windows on the Surface.
+- It does not turn Secure Boot off. The policy is stored in the firmware's own variables, so erasing the internal storage should not remove it. That order has not been tested.
+- According to the Tegra Jailbreak USB guide, a Surface that received Windows updates after October 2016 refuses the policy until its internal storage is erased. The built-in recovery is not enough.
+
+## What you need
+
+- The tested Surface and its rescue USB stick. Keep that stick unchanged. This procedure does not update firmware and is not a general installer.
+- The proven boot files in `nura/coldboot/nv-efi-kernel-probe/`: `manifest.json` and the complete `package/`. The builder verifies their hashes. Do not commit device backups or private recovery material.
+- `sbsigntool`, `openssl`, and the LLVM toolchain that `appliance/prepare.sh` downloads.
+
+There are two kinds of bundle:
+
+| Bundle | Built from | Needs on the boot partition |
+| --- | --- | --- |
+| Full | A release from `appliance/build.sh` | About 195 MiB free |
+| Extension | The source overlay, above the frozen base `6258b2a5368a` | The base, and about 27 MiB free |
+
+**Use a full bundle.** It has not booted on the Surface yet. It was installed on a copy of the boot partition and booted in QEMU, with a kernel built for QEMU. That covers `surface-boot.efi`, the initramfs, the OS, and SSH. It does not cover the firmware, the Microsoft programs, BootShim, the panel, touch, or video decoding.
+
+The Surface runs an extension now, but another one can hardly be built. That takes the base `rootfs.squashfs`, the matching `~/.cache/surface-appliance/out/kernel/`, and the Alpine edge packages in `appliance/packages-6258b2a5368a.lock`. The PC copies of the base and the packages are lost, and Alpine has deleted many of those packages. The installer still accepts extension bundles and restores their backups.
+
+## Make room for the first full bundle
+
+The developer's boot partition holds two full releases, `6258b2a5368a` and the older `6e2b4c361472`, and has 47 MiB free. The older one has to go before a full bundle fits. The boot partition also has the only copy of the base, so copy everything first.
+
+1. Bring the Surface to **mount internal storage** as in steps 3 to 5 of [Build and install](#build-and-install).
+2. Copy the whole boot partition to the PC and check the base. The mount is read-only:
 
 	```sh
-	python3 appliance/build-internal-efi.py --out "$HOME/surface-releases/internal-efi"
+	P1=/dev/disk/by-uuid/$(sed -n 's/^BOOT_UUID=//p' device.conf)
+	udisksctl mount -b "$P1" -o ro
+	mkdir -p releases
+	cp -r "$(findmnt -no TARGET "$P1")" releases/p1-backup
+	udisksctl unmount -b "$P1"
+	(cd releases/p1-backup/appliance/6258b2a5368a && sha256sum -c SHA256SUMS)
+	cp -r releases/p1-backup/appliance/6258b2a5368a releases/
 	```
 
-	The builder prints the release ID and bundle path. It reuses the proven EFI kernel and device tree, builds the extension and its initramfs, and does not install onto the Surface. It packages `surface-boot.efi` as `EFI/BOOT/shell.efi` (see `appliance/DESIGN.md`), so the cached LLVM toolchain must be present.
+	Continue only if every line says `OK`. `releases/p1-backup` contains the Surface's private SSH host key and Wi-Fi key; do not share it.
 
-	To change only the shared EFI files, add `--payload-from "$HOME/surface-releases/internal-efi/<old-id>"`. The new release then carries the old release's extension, initramfs, kernel, and device tree unchanged.
+3. Make sure the older release is not the RAM U-Boot default, then delete it:
+
+	```sh
+	appliance/recovery-pc.sh select 6258b2a5368a
+	udisksctl mount -b "$P1"
+	rm -r "$(findmnt -no TARGET "$P1")/appliance/6e2b4c361472"
+	udisksctl unmount -b "$P1"
+	```
+
+	Its RAM U-Boot menu entry stays but no longer starts. Every existing backup under `nura/coldboot/` records this release as a protected file, so `restore` refuses those backups until you copy `6e2b4c361472` back from `releases/p1-backup`. The backup of the next install does not have this limit.
+
+## Build and install
+
+1. From the PC checkout, build a release and package it:
+
+	```sh
+	appliance/build.sh
+	python3 appliance/build-internal-efi.py --release releases/<release-id> --out releases/internal-efi
+	```
+
+	The builder prints the bundle's own release ID and path. It does not install anything onto the Surface. Packaging the same release twice gives two IDs, because each bundle has its own signing key. The bundle contains Microsoft files; do not publish it.
+
+	Without `--release` it builds an extension. `--payload-from releases/internal-efi/<old-id>` reuses the extension, initramfs, kernel, and device tree of an old extension bundle and changes only the shared EFI files.
 
 2. Set `BUNDLE` to the printed path and choose a new backup directory on the PC:
 
 	```sh
-	BUNDLE="$HOME/surface-releases/internal-efi/<id>"
+	BUNDLE="$PWD/releases/internal-efi/<id>"
 	BACKUP="$PWD/nura/coldboot/internal-efi-backup-$(date +%Y%m%d-%H%M%S)"
 	```
 
@@ -39,7 +121,7 @@ The extension includes optional built-in Wi-Fi for LAN-local SSH. Its packages s
 	python3 appliance/install/internal-efi-pc.py inspect --bundle "$BUNDLE"
 	```
 
-	The tool must identify the USB-exposed internal FAT partition with the `BOOT_UUID` from `device.conf` and verify the preserved base. Do not substitute a guessed `/dev/sdX` path.
+	The tool must identify the USB-exposed internal FAT partition with the `BOOT_UUID` from `device.conf` and report enough free space. For an extension it also verifies the preserved base. Do not substitute a guessed `/dev/sdX` path.
 
 7. Install the candidate:
 
@@ -52,21 +134,46 @@ The extension includes optional built-in Wi-Fi for LAN-local SSH. Its packages s
 8. Wait for successful verification and unmount before leaving USB disk mode.
 9. Power off the Surface, disconnect the A-to-A cable, and reconnect the ethernet adapter.
 10. Press and release **Power** without a Volume button or boot USB.
-11. Verify that Linux starts without menu input and that pinned SSH reports the new `appliance.release` in `/proc/cmdline`.
-12. Confirm that the display stream resumes with advancing real visible ACKs.
-13. Check a short Power press while streaming. The backlight must toggle without losing the network.
-14. Hold Power for about 3 seconds, then release when the confirmation appears. Verify that the release does not cancel.
-15. Press Power again before the visible 30-second countdown expires. Verify cancellation, restored screen intent, and stream reconnection.
-16. After boot and recovery checks succeed, let a new visible countdown expire. Verify clean shutdown and another Power-only cold boot.
 
-Building and locally testing the bundle does not prove the physical checks. If firmware selection, panel visibility, Power events, or clean shutdown has not been observed on the Surface, record that check as unverified.
+## Check the new boot
 
-To restore the prior EFI files, re-enter APX, load RAM U-Boot, select **mount internal storage**, and run:
+A bundle stays a candidate until these checks pass on the Surface. Building and testing on the PC does not prove them. Record any check you did not observe as unverified.
+
+1. Linux starts without menu input, and pinned SSH reports the new `appliance.release` in `/proc/cmdline`.
+2. The display stream resumes with advancing real visible ACKs.
+3. A short Power press while streaming toggles the backlight without losing the network.
+4. Holding Power for about 3 seconds shows the confirmation. Releasing it then does not cancel.
+5. Pressing Power again before the 30-second countdown expires cancels, restores the screen state, and reconnects the stream.
+6. After the checks above, an expired countdown shuts the Surface down cleanly, and Power alone starts it again.
+
+## Continue after an interrupted install
+
+If the cable, the power, or the PC fails during an install or a restore, do not start the Surface from the Power button.
+
+1. Mount the internal storage again as in steps 3 to 5 of [Build and install](#build-and-install).
+2. Repair the file system, and delete what the repair salvaged:
+
+	```sh
+	P1=/dev/disk/by-uuid/$(sed -n 's/^BOOT_UUID=//p' device.conf)
+	udisksctl unmount -b "$P1"    # only if the desktop mounted it
+	sudo fsck.vfat -a "$P1"
+	udisksctl mount -b "$P1"
+	rm -f "$(findmnt -no TARGET "$P1")"/FSCK*.REC
+	udisksctl unmount -b "$P1"
+	```
+
+3. Repeat the same command with the same `BUNDLE` and `BACKUP`, or restore from `BACKUP`.
+
+If `BACKUP` has no `receipt.json`, the install stopped before it wrote anything to the Surface. Choose a new `BACKUP` directory and install again; there is nothing to restore.
+
+## Restore the previous boot files
+
+Enter APX again, load RAM U-Boot, select **mount internal storage**, and run:
 
 ```sh
 python3 appliance/install/internal-efi-pc.py restore --backup "$BACKUP"
 ```
 
-Wait for verification and unmount before leaving USB disk mode. The restore uses the saved hashes and original absences. It must refuse unknown changes rather than delete unrelated files.
+Wait for verification and unmount before leaving USB disk mode. The restore uses the saved hashes and original absences. It refuses unknown changes rather than delete unrelated files.
 
-The existing `recovery-pc.sh restore` restores `extlinux.conf`, not the EFI chain. Changing its `DEFAULT` affects RAM U-Boot boots only.
+`recovery-pc.sh restore` is a different command: it restores `extlinux.conf`, not the EFI chain. Changing its `DEFAULT` affects RAM U-Boot boots only.

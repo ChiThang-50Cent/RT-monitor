@@ -6,10 +6,10 @@
 1366x768 H.264 at a **30 fps target** over pinned SSH to the Surface. This is
 an extended desktop, not a mirror or RDP session.
 
-This is the running Linux/Xorg trial for the eventual dedicated-display OS,
-not a completed custom OS or standalone boot image. XFCE lock/screensaver
-edge cases are outside the current trial's acceptance: the intended appliance
-should own display power and presentation without the general-purpose desktop.
+The receiver runs on the appliance OS from [`appliance/`](../appliance/DESIGN.md),
+which owns display power and presentation and has no desktop. It can also run
+in Nura's XFCE session; XFCE lock and screensaver edge cases there are not
+handled.
 
 The running path is PipeWire → NVIDIA NVENC → SSH/LAN → Tegra VDE →
 DMA-BUF/Xv passthrough. Python controls framing and lifecycle; it does not
@@ -24,8 +24,7 @@ encode video or copy decoded Surface pixels.
   its own encoder. The default of one every 75 frames dropped still text from 67
   to 26 dB PSNR every 2.5 seconds, and re-sharpening it used the full bitrate.
 - H.264 is lossy 4:2:0. Native geometry does **not** imply pixel-exact RGB:
-  fine colored text can lose chroma detail. This replaces the lossless LZ4/
-  copy-region implementation rather than retaining a fallback.
+  fine colored text can lose chroma detail.
 - The PC cursor uses Mutter metadata mode, not embedded video pixels. A host
   native PipeWire subscriber captures its position, hotspot, visibility, and
   bitmap before GStreamer starts. A separate pinned SSH connection sends the
@@ -99,14 +98,12 @@ with PyGObject/Gio/GStreamer, `pipewiresrc`, `videoconvert`,
 `appsrc`/`appsink`, and working NVIDIA `nvh264enc` on the PC. On the Surface:
 PyGObject/GStreamer, `h264parse`, `v4l2slh264dec`, GstVideoMeta/DMA-BUF support,
 libX11, libXv, libdrm, libX11-xcb, libxcb-dri2, and the Tegra Xorg driver's
-passthrough V1 implementation. XFCE screensaver and power manager are required
-in normal desktop mode. Pillow, Cairo and LZ4 are no longer display dependencies.
-The sender uses a process-local fresh GStreamer registry because the cached
+passthrough V1 implementation. Under Nura, the XFCE screensaver and power
+manager are required too. The appliance image contains the rest. The sender uses a process-local fresh GStreamer registry because the cached
 registry on this host hides the installed NVENC element.
 
 Mutter's ScreenCast interface is private; version compatibility is not
-guaranteed. Deploy both endpoints and their shared protocol together; old
-lossless framing is not supported.
+guaranteed. Deploy both endpoints and their shared protocol together.
 
 The deployed setup uses `user@10.42.0.2`, X11 `:0`, UID 10000, SSH key
 `~/.ssh/surface_omp`, and the repository's `surface-known-hosts` pin.
@@ -115,7 +112,8 @@ The deployed setup uses `user@10.42.0.2`, X11 `:0`, UID 10000, SSH key
 ```sh
 sh surface-gud/build-cursor-capture.sh
 
-# Deploy receiver with the same pinned SSH options used for the connection.
+# Nura only: deploy the receiver with the pinned SSH options of the connection.
+# The appliance image already contains it.
 scp -i ~/.ssh/surface_omp -o UserKnownHostsFile=surface-known-hosts \
   -o StrictHostKeyChecking=yes surface-gud/display_receiver.py \
   surface-gud/surface_xv.py surface-gud/surface_protocol.py surface-gud/surface_power.py \
@@ -137,13 +135,11 @@ journalctl --user -u surface-display.service
 The Surface must already be running the appliance OS (`appliance/`) or the
 Nura XFCE session, with its SSH server up. Stopping
 the host service removes its virtual monitor; a host service restart recreates
-it, unlike a receiver-only reconnect. Internal EFI installation and its physical
-cold-boot checks are documented in [Install internal EFI](../docs/internal-efi.md).
-Until those checks pass, keep the proven rescue USB and APX recovery assets.
+it, unlike a receiver-only reconnect.
 
 The appliance receiver requires the matching `surface-idle` presentation controller.
-Do not copy a new receiver alone onto the preserved base appliance. Install its
-complete extension release. Nura desktop operation does not acquire that lease.
+Do not copy a new receiver alone onto the old base release `6258b2a5368a`, which
+has no controller. Nura desktop operation does not acquire that lease.
 
 Logs report 100-frame batches: acknowledged throughput, compressed payload
 bandwidth, capture-arrival-to-ACK and wire-to-ACK durations, and receiver
@@ -205,9 +201,12 @@ allowed XFCE's blanker to cover the next receiver. The receiver now uses the
 normal [XFCE activity API](https://docs.xfce.org/apps/xfce4-screensaver/4.18/dbus#methods)
 at startup and resets an inactive idle timer before
 releasing inhibition; authentication is not bypassed. Long-idle/reconnect
-qualification is not claimed for this desktop trial.
+qualification is not claimed for Nura.
 
 ## Surface speakers
+
+This path was built for Nura and does not produce sound yet. The appliance OS
+does not include it.
 
 `surface_audio.py` exposes the PC sink `surface_rt_speakers`, described as
 **Surface RT Speakers**, without selecting it as the PC default. Choose it in

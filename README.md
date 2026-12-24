@@ -4,7 +4,10 @@ RT-monitor turns a Microsoft Surface RT (NVIDIA Tegra 3) into a second monitor f
 
 The Surface boots a minimal appliance OS built from this repository. That OS runs no desktop, only SSH, Xorg, and the receiver. Nura (formerly postmarketOS) stays installed as a fallback and recovery OS.
 
-**Want to try it?** You need a Surface RT, a USB ethernet adapter, a USB A-to-A cable, and a GNOME PC with an NVIDIA GPU. Read [Before you start](docs/install.md#before-you-start) first: each cold start needs the PC and the cable.
+**Want to try it?** You need a Surface RT, a USB ethernet adapter, a USB A-to-A cable, and a GNOME PC with an NVIDIA GPU. Read [Before you start](docs/install.md#before-you-start) first: with this guide, each cold start needs the PC and the cable. The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.1.0-alpha.1) has a prebuilt OS, so you do not have to compile a kernel.
+
+> [!WARNING]
+> RT-monitor has run on one Surface RT only, the developer's. The prebuilt OS in the experimental release has booted in an emulator, not yet on a Surface.
 
 ```mermaid
 flowchart LR
@@ -19,7 +22,7 @@ flowchart LR
 
 ## What works
 
-These numbers come from `lab/` runs on the appliance OS:
+These numbers come from `lab/` runs on the appliance OS in October 2026, with GStreamer 1.28.7. The current build uses GStreamer 1.28.3 and has not been measured:
 
 | Measurement | Result |
 | --- | --- |
@@ -35,7 +38,7 @@ The current sender captures cursor metadata separately and sends it over a secon
 
 ## Limits
 
-- Each cold start needs the PC: you load U-Boot over the A-to-A cable, then the Surface boots from its internal storage. The developer's own device starts with the Power button alone, in about 33 seconds, through an [internal EFI boot chain](docs/internal-efi.md) that cannot be rebuilt from this repository.
+- Each cold start needs the PC: you load U-Boot over the A-to-A cable, then the Surface boots from its internal storage. The developer's own device starts with the Power button alone, in about 33 seconds, through an [internal EFI boot chain](docs/internal-efi.md). The same should be possible on other devices, but the tools for it are not finished; see [what is missing](docs/internal-efi.md#what-another-surface-still-needs).
 - The Surface has one USB port, so the A-to-A cable and the ethernet adapter take turns.
 - Speakers, microphone, and cameras do not work on the appliance. Touch input is not forwarded to the PC. The idle screen uses touch only for its own network diagnostics and recovery buttons; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Built-in Wi-Fi is available as an optional image configuration for [LAN-local SSH debugging](docs/install.md#provision-optional-wi-fi-debugging).
 - The PC and the Surface use the fixed private addresses `10.42.0.1` and `10.42.0.2`, and the Surface user is `user` with UID 10000. Settings of one particular Surface are in `device.conf` and `surface-known-hosts`, which Git ignores.
@@ -50,14 +53,16 @@ The current sender captures cursor metadata separately and sends it over a secon
 | `bootloader/` | Boot configuration table (BCT), U-Boot configuration, and the boot menu patch |
 | `tegra-vde-cache-sync/` | Kernel patch that skips a redundant cache sync in the Tegra video decoder |
 | `lab/` | Latency, replay, and checksum tests |
+| `tests/` | Tests that run on the PC without a Surface |
 | `surface-kernel.config` | Kernel configuration, identical to the one Nura runs |
 
-`appliance/prepare.sh` creates `u-boot/`, `tegra30_debrick/`, `build-deps/`, and `.venv/`, which Git ignores. `nura/` holds the developer's images and device backups; you do not need it.
+Git ignores these directories: `appliance/prepare.sh` creates `u-boot/`, `tegra30_debrick/`, `build-deps/`, and `.venv/`. `appliance/build.sh` writes finished builds to `releases/`. `nura/` holds the developer's images and device backups; you do not need it. `git clean -xfd` deletes all of them, so keep a copy of any release you still need.
 
 ## Documentation
 
 - [Install RT-monitor](docs/install.md) sets up the PC, builds the appliance OS, and boots it for the first time.
 - [Use and maintain RT-monitor](docs/operate.md) covers daily power-on, switching to Nura and back, recovery, updates, and measurements.
+- [Internal EFI boot](docs/internal-efi.md) covers starting with the Power button alone, and what is missing for other devices.
 - [Appliance design](appliance/DESIGN.md) explains why the appliance OS is built this way.
 - [Decision log](appliance/decisions.tsv) records each build and test step with its evidence.
 - [Display stream details](surface-gud/README.md) describes the sender and receiver protocol.
@@ -73,4 +78,4 @@ Copyright (C) 2026 Thang Nguyen Chi. RT-monitor is licensed under the [GNU Gener
 | `tegra-vde-cache-sync/tegra-vde-cache-sync.patch`, `surface-kernel.config` | The Linux kernel's license, GPL-2.0 |
 | `bootloader/surface-rt.bct` | Boot configuration data captured from the device. Not this project's work, and no license is granted for it. |
 
-The build scripts download other software, such as Alpine packages and Wi-Fi firmware, under its own licenses.
+The build scripts download other software, such as Alpine packages and Wi-Fi firmware, under its own licenses. The files attached to a release contain such software too; the release notes say where its source is.
