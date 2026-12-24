@@ -25,12 +25,10 @@ if grep -qx "DEFAULT $label" "$conf"; then
 	exit 0
 fi
 
-# Serialize the persistent write with reboot admission: the reboot helper
-# holds the exclusive lock, so a write cannot begin after reboot preflight.
-lock=/run/surface-reboot.lock
-[ -e "$lock" ] || die "admission lock $lock is missing"
+# surface-update takes the same lock: the exit below remounts the partition read-only.
+lock=/run/surface-update.lock
 exec 9<>"$lock" || die "cannot open $lock"
-flock -n 9 || die "reboot transition or presentation in progress"
+flock -n 9 || die "another boot partition change is in progress"
 # Re-check under the lock: another writer may have changed DEFAULT meanwhile.
 if grep -qx "DEFAULT $label" "$conf"; then
 	echo "DEFAULT already $label"

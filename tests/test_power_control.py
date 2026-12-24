@@ -98,7 +98,7 @@ class Leases:
     @allowed.setter
     def allowed(self, value):
         self._allowed = value
-        self.journal.append(('admission', value))
+        self.journal.append(('granted', value))
 
     def revoke(self):
         self.allowed = False
@@ -362,7 +362,7 @@ class ConfirmationBehavior(unittest.TestCase):
         app.event('down', 6)
         self.assertEqual(app.panel.brightness, 0)
         self.assertLess(app.journal.index(('brightness', 0)), app.journal.index(('overlay', 'released')))
-        self.assertLess(app.journal.index(('overlay', 'released')), app.journal.index(('admission', True)))
+        self.assertLess(app.journal.index(('overlay', 'released')), app.journal.index(('granted', True)))
         app.controller.acquire_receiver()
         self.assertEqual(app.panel.brightness, 0)
         app.event('up', 6.1)
@@ -507,7 +507,7 @@ class LeaseBehavior(unittest.TestCase):
             time.sleep(.001)
         return future.result(timeout=1)
 
-    def test_real_acquire_revoke_release_and_readmission(self):
+    def test_real_acquire_revoke_release_and_reacquire(self):
         client = self.acquire()
         self.addCleanup(client.close)
         self.assertEqual(len(self.acquired), 1)
@@ -538,7 +538,7 @@ class LeaseBehavior(unittest.TestCase):
         client.close()
         self.assertTrue(client.revoked())
 
-    def test_fragmented_acquire_and_invalid_protocol_have_no_early_admission(self):
+    def test_fragmented_acquire_and_invalid_protocol_have_no_early_grant(self):
         connection = socket.socket(socket.AF_UNIX)
         self.addCleanup(connection.close)
         connection.settimeout(1)
@@ -599,7 +599,7 @@ class ReceiverCleanupBehavior(unittest.TestCase):
                 def __init__(self):
                     journal.append('presenter-created')
                     if not server.granted:
-                        raise AssertionError('presenter constructed without admission')
+                        raise AssertionError('presenter constructed without display ownership')
 
                 def close(self):
                     journal.append('presenter-closed')
@@ -650,15 +650,11 @@ class ReceiverCleanupBehavior(unittest.TestCase):
             protocol = types.ModuleType('surface_protocol')
             protocol.WIDTH, protocol.HEIGHT, protocol.FPS = 1366, 768, 30
             protocol.read_frame = lambda *args: None
-            admission = types.ModuleType('surface_admission')
-            admission.acquire_lease = lambda: (True, None)
-            admission.refusal = lambda *args, **kwargs: {}
             output = io.StringIO()
             try:
                 with patch.dict(os.environ, XDG_RUNTIME_DIR=directory), patch.dict(sys.modules, {
                         'gi': gi, 'gi.repository': repository, 'surface_xv': xv,
-                        'surface_protocol': protocol, 'surface_power': client_module,
-                        'surface_admission': admission}):
+                        'surface_protocol': protocol, 'surface_power': client_module}):
                     receiver = load_module('tested_display_receiver', ROOT / 'surface-gud/display_receiver.py')
                     with patch('sys.stdout', output):
                         self.assertEqual(receiver.main(), 0)

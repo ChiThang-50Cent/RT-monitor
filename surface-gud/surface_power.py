@@ -1,4 +1,4 @@
-"""Appliance receiver admission, held until presentation resources are closed."""
+"""Appliance display ownership, held until presentation resources are closed."""
 import os
 from pathlib import Path
 import select
@@ -26,7 +26,7 @@ class AppliancePresentation:
                     raise RuntimeError('appliance presentation controller disconnected')
                 reply.extend(data)
             if reply != b'surface-power-v1 granted\n':
-                raise RuntimeError('appliance presentation admission unavailable')
+                raise RuntimeError('appliance display ownership unavailable')
             connection.setblocking(False)
             return cls(connection)
         except Exception:
