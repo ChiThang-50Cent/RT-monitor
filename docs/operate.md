@@ -195,7 +195,7 @@ This works on a Surface that starts with the Power button alone and already runs
 
 	To install your own build instead, run `appliance/build.sh` and then `./surface update <id>` with the ID that it prints.
 
-The Surface shows the progress instead of the PC's picture, then shuts down and starts again by itself. On the developer's Surface, this restart took 80 seconds. The command waits up to 10 minutes and confirms that the new release runs.
+The Surface shows the progress instead of the PC's picture, then shuts down and starts again by itself. If you turned its screen off with **Power**, the screen stays off during the update. On the developer's Surface, this restart took 80 seconds. The command waits up to 10 minutes and confirms that the new release runs.
 
 Releases up to `d48a477e6833` hang with a black screen when they shut down or restart. This includes the shutdown at the end of an update that such a release receives. The new release is already stored at that point. If the screen is still dark after 2 minutes, hold **Power** for about 15 seconds, release it, wait 5 seconds, and press it once. On the developer's Surface, unplugging the charger for 5 seconds also works.
 
