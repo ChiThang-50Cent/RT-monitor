@@ -56,7 +56,7 @@ def run_sender():
     sys.path.insert(0, str(SOURCE))
     import display_sender
     names = ('surface_protocol', 'surface_power', 'surface_cursor', 'surface_xv',
-             'surface_admission', 'display_receiver')
+             'display_receiver')
     body = json.dumps({name: (SOURCE / (name + '.py')).read_text() for name in names}).encode()
     bundle = len(body).to_bytes(4, 'big') + body
     real_popen = subprocess.Popen
@@ -170,8 +170,8 @@ def main():
     override = runtime / 'systemd/user/surface-display.service.d' / ('90-cursor-smoke-' + str(os.getpid()) + '.conf')
     override.parent.mkdir(parents=True, exist_ok=True)
     override.write_text('[Service]\nExecStart=\nExecStart=/usr/bin/python3 ' +
-                        str(recovery / 'display_sender.py') + ' --known-hosts ' +
-                        str(ROOT / 'surface-known-hosts') + '\n')
+                        str(recovery / 'display_sender.py') + ' --ssh-config ' +
+                        str(ROOT / 'device/ssh_config') + '\n')
     stopped = False
     timer = 'surface-cursor-recover-' + str(os.getpid())
     timer_started = False

@@ -1,6 +1,0 @@
-# Settings of your Surface. Copy this file to device.conf, which Git ignores.
-#
-# UUID of the Surface's boot partition, printed by surface-install.sh, such as 1234-ABCD.
-# PC scripts that write to the Surface's storage find it only by this value and refuse to
-# run without it. Never copy it from another device.
-BOOT_UUID=

@@ -1,0 +1,481 @@
+#!/usr/bin/python3
+"""Set up and update the Surface RT second monitor over its ethernet cable."""
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent
+DEVICE = ROOT / 'device'
+RELEASES = ROOT / 'releases'
+RELEASE_LIST = 'https://api.github.com/repos/ChiThang-50Cent/RT-monitor/releases?per_page=100'
+PC_IP = '10.42.0.1'
+SURFACE_IP = '10.42.0.2'
+UPDATER = '/usr/sbin/surface-update'
+NO_UPDATER = 69
+BOOT_LIMIT = 180
+BOOT_POLL = 2
+# Name on the Surface: name in releases/<id>/.
+PAYLOAD = {
+    'zImage': 'zImage-efi',
+    'initramfs': 'initramfs',
+    'tegra30-microsoft-surface-rt-efi.dtb': 'tegra30-microsoft-surface-rt-efi.dtb',
+    'rootfs.squashfs': 'rootfs.squashfs',
+}
+SSH_CONFIG = '''Host surface
+	HostName {ip}
+	User user
+	IdentityFile "{device}/id_ed25519"
+	IdentitiesOnly yes
+	UserKnownHostsFile "{device}/known_hosts"
+	HostKeyAlias surface
+	StrictHostKeyChecking yes
+	BatchMode yes
+	ConnectTimeout 5
+'''
+# Prints the UUID of the boot partition: from the kernel command line, or on Nura from /boot.
+READ_UUID = r'''
+for word in $(cat /proc/cmdline); do
+	case $word in appliance.boot_uuid=*) echo "${word#*=}"; exit ;; esac
+done
+device=$(readlink -f "$(awk '$2 == "/boot" && $3 == "vfat" { print $1 }' /proc/mounts)")
+for link in /dev/disk/by-uuid/*; do
+	[ "$(readlink -f "$link")" != "$device" ] || echo "${link##*/}"
+done
+'''
+READ_POWER = r'''
+for supply in /sys/class/power_supply/*; do
+	[ -e "$supply/type" ] || continue
+	echo "${supply##*/}" $(cat "$supply/status" 2>/dev/null) \
+		$(sed 's/$/%/' "$supply/capacity" 2>/dev/null) \
+		$(sed 's/^0$/unplugged/; s/^1$/plugged in/' "$supply/online" 2>/dev/null)
+done
+'''
+
+
+class Failed(Exception):
+    """A reason to stop, written for the owner."""
+
+
+class Unreachable(Failed):
+    pass
+
+
+class NoUpdater(Failed):
+    pass
+
+
+def output(*command):
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if result.returncode:
+        raise Failed(f'{command[0]} failed: {result.stderr.strip()}')
+    return result.stdout
+
+
+def ssh_command(*command):
+    if not (DEVICE / 'ssh_config').is_file():
+        raise Failed('This PC does not know your Surface yet. Run ./surface setup first.')
+    # Without keepalives, a cable pulled during an update would hang for many minutes.
+    return ['ssh', '-F', str(DEVICE / 'ssh_config'), '-o', 'ServerAliveInterval=10',
+            '-o', 'ServerAliveCountMax=6', 'surface', *command]
+
+
+def reply(code, out, err):
+    """Return what a command on the Surface printed, or raise the reason why it failed."""
+    err = err.strip()
+    if code == 255:
+        if 'Host key verification failed' in err:
+            raise Failed('The device at this address is not the Surface that this PC was paired with: its '
+                         f'host key is different from the one in {DEVICE / "known_hosts"}. Nothing was changed.')
+        reason = err.splitlines()[-1] if err else 'the connection closed'
+        raise Unreachable(f'Cannot reach the Surface: {reason}\n'
+                          'Check that it is on and that the ethernet cable is connected.')
+    if code == NO_UPDATER:
+        raise NoUpdater('The OS that runs on the Surface has no network updates yet. '
+                        'They start after the next install over the USB cable (docs/install.md).')
+    if code:
+        raise Failed(err or f'A command on the Surface failed with status {code}.')
+    return out
+
+
+def remote(command, data=''):
+    result = subprocess.run(ssh_command(command), input=data, capture_output=True, text=True)
+    return reply(result.returncode, result.stdout, result.stderr)
+
+
+def updater(verb):
+    return f'[ -e {UPDATER} ] || exit {NO_UPDATER}; exec doas -n {UPDATER} {verb}'
+
+
+def surface_status():
+    return json.loads(remote(updater('status')))
+
+
+def booted():
+    """Return the ID of the current boot and the running release (None on Nura)."""
+    boot_id, cmdline = remote('cat /proc/sys/kernel/random/boot_id /proc/cmdline').split('\n', 1)
+    release = re.search(r'\bappliance\.release=([0-9a-f]+)', cmdline)
+    return boot_id, release and release[1]
+
+
+def restart_into(release):
+    before, _ = booted()
+    print(f'Restarting the Surface. This can take up to {BOOT_LIMIT} seconds.', flush=True)
+    try:
+        remote('doas -n /sbin/reboot')
+    except Unreachable:
+        pass  # The Surface may cut the connection before it answers.
+    deadline = time.monotonic() + BOOT_LIMIT
+    while True:
+        time.sleep(BOOT_POLL)
+        try:
+            now, running = booted()
+        except Failed:
+            now = before
+        if now != before:
+            break
+        if time.monotonic() > deadline:
+            raise Failed(f'The Surface did not come back within {BOOT_LIMIT} seconds.\n'
+                         'If its screen works, wait a little and run ./surface status.\n'
+                         'If it does not start, put it in the U-Boot mode "mount internal storage" '
+                         '(docs/operate.md) and run ./surface rescue.')
+    if running != release:
+        raise Failed(f'The Surface started {running or "Nura"} instead of {release}. '
+                     'Run ./surface status to see what it has stored.')
+    print(f'The Surface runs {release}.')
+
+
+def select_release(release):
+    remote(updater('select'), json.dumps({'id': release}))
+    print(f'Selected {release}, which the Surface already has.')
+
+
+# --- releases on the PC
+
+def digest(path):
+    with open(path, 'rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def read_sums(text):
+    sums = {}
+    for line in text.splitlines():
+        match = re.fullmatch(r'([0-9a-f]{64}) [ *]([\w-][\w.-]*)', line)
+        if match is None:
+            raise Failed(f'SHA256SUMS has an invalid line: {line!r}')
+        sums[match[2]] = match[1]
+    return sums
+
+
+def check_release(path):
+    """Verify every file of a release directory and return its manifest and checksums."""
+    sums = read_sums((path / 'SHA256SUMS').read_text())
+    if 'zImage-efi' not in sums:
+        raise Failed(f'{path} was built before network updates existed (it has no zImage-efi). '
+                     'Install a newer release.')
+    missing = {'manifest.json', *PAYLOAD.values()} - sums.keys()
+    if missing:
+        raise Failed(f'{path / "SHA256SUMS"} does not list {", ".join(sorted(missing))}.')
+    for name, expected in sums.items():
+        if digest(path / name) != expected:
+            raise Failed(f'{path / name} is damaged: it does not match SHA256SUMS.')
+    return json.loads((path / 'manifest.json').read_text()), sums
+
+
+def fetch(url, path):
+    with urllib.request.urlopen(url, timeout=30) as source, open(path, 'wb') as target:
+        shutil.copyfileobj(source, target, 1 << 20)
+
+
+def download_latest():
+    """Return the directory of the newest published release, downloading it when it is not here yet."""
+    with urllib.request.urlopen(RELEASE_LIST, timeout=30) as stream:
+        published = json.load(stream)
+    for entry in sorted((e for e in published if not e['draft']), key=lambda e: e['published_at'], reverse=True):
+        assets = {asset['name']: asset['browser_download_url'] for asset in entry['assets']}
+        archive = next((name for name in assets if re.fullmatch(r'rt-monitor-[0-9a-f]{12}\.tar', name)), None)
+        if archive:
+            break
+    else:
+        raise Failed('There is no published release to download.')
+    release = archive[len('rt-monitor-'):-len('.tar')]
+    path = RELEASES / release
+    if path.is_dir():
+        print(f'The newest release {release} is already on this PC.')
+        return path
+    if 'SHA256SUMS' not in assets:
+        raise Failed(f'Release {entry["tag_name"]} has no SHA256SUMS to check the download with.')
+    print(f'Downloading {release} ({entry["tag_name"]}).', flush=True)
+    RELEASES.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.download-', dir=RELEASES) as work:
+        work = Path(work)
+        fetch(assets['SHA256SUMS'], work / 'SHA256SUMS')
+        fetch(assets[archive], work / archive)
+        if digest(work / archive) != read_sums((work / 'SHA256SUMS').read_text()).get(archive):
+            raise Failed(f'The download of {archive} is damaged. Try again.')
+        with tarfile.open(work / archive) as tar:
+            for member in tar:
+                inside = re.fullmatch(release + r'(/[\w-][\w.-]*)?', member.name)
+                if not inside or not (member.isfile() or member.isdir()):
+                    raise Failed(f'{archive} contains an unexpected entry: {member.name!r}')
+            tar.extractall(work, filter='data')
+        (work / release).rename(path)
+    return path
+
+
+def send_release(path, manifest, sums):
+    sizes = {name: (path / source).stat().st_size for name, source in PAYLOAD.items()}
+    header = {'id': manifest['id'], 'cmdline': manifest['cmdline'],
+              'files': [{'name': name, 'size': sizes[name], 'sha256': sums[source]}
+                        for name, source in PAYLOAD.items()]}
+    total = sum(sizes.values())
+    print(f'Sending {manifest["id"]} to the Surface ({total / 1e6:.0f} MB).', flush=True)
+    with subprocess.Popen(ssh_command(updater('install')), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        sent = 0
+        try:
+            process.stdin.write(json.dumps(header).encode() + b'\n')
+            for source in PAYLOAD.values():
+                with open(path / source, 'rb') as stream:
+                    while chunk := stream.read(1 << 20):
+                        process.stdin.write(chunk)
+                        sent += len(chunk)
+                        if sys.stdout.isatty():
+                            print(f'\r{sent * 100 // total:3}%', end='', flush=True)
+            print('\rSent. The Surface checks its copy.', flush=True)
+        except BrokenPipeError:
+            print()  # The Surface stopped reading; its answer says why.
+        out, err = process.communicate()
+    reply(process.returncode, out.decode(), err.decode())
+
+
+# --- setup
+
+def setup_network(interface):
+    if f' {PC_IP}/' in output('ip', '-4', '-o', 'address'):
+        print('Network: already in place')
+        return
+    devices = [line.removesuffix(':ethernet')
+               for line in output('nmcli', '-t', '-f', 'DEVICE,TYPE', 'device').splitlines()
+               if line.endswith(':ethernet')]
+    if interface is None:
+        if not devices:
+            raise Failed('This PC has no ethernet port. Plug in an adapter and run setup again.')
+        if len(devices) > 1 or devices[0] in output('ip', '-4', 'route', 'show', 'default').split():
+            raise Failed('Which ethernet port leads to the Surface? Do not choose the one that connects '
+                         f'this PC to the internet.\nPorts: {", ".join(devices)}\n'
+                         'Run ./surface setup --interface NAME.')
+        interface = devices[0]
+    elif interface not in devices:
+        raise Failed(f'{interface} is not an ethernet port of this PC. Ports: {", ".join(devices) or "none"}')
+    known = subprocess.run(['nmcli', 'connection', 'show', 'rt-monitor'], capture_output=True).returncode == 0
+    action = ['modify', 'rt-monitor'] if known else ['add', 'type', 'ethernet', 'con-name', 'rt-monitor']
+    output('nmcli', 'connection', *action, 'connection.interface-name', interface,
+           'ipv4.method', 'shared', 'ipv4.addresses', PC_IP + '/24')
+    output('nmcli', 'connection', 'up', 'rt-monitor')
+    print(f'Network: done, {interface} is the connection to the Surface')
+
+
+def setup_key():
+    DEVICE.mkdir(exist_ok=True)
+    DEVICE.chmod(0o700)
+    key = DEVICE / 'id_ed25519'
+    (DEVICE / 'ssh_config').write_text(SSH_CONFIG.format(ip=SURFACE_IP, device=DEVICE))
+    if key.exists():
+        print('Key of this PC: already in place')
+        return
+    output('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'rt-monitor', '-f', str(key))
+    print('Key of this PC: done')
+
+
+def setup_pairing():
+    known_hosts = DEVICE / 'known_hosts'
+    done = 'already in place'
+    if not known_hosts.exists():
+        scan = subprocess.run(['ssh-keyscan', '-t', 'ed25519', SURFACE_IP], capture_output=True, text=True)
+        match = re.search(r'^\S+ (ssh-ed25519 \S+)$', scan.stdout, re.MULTILINE)
+        if match is None:
+            raise Failed(f'No answer from the Surface at {SURFACE_IP}. '
+                         'Check that it is on and that the ethernet cable is connected.')
+        line = f'surface {match[1]}\n'
+        fingerprint = subprocess.run(['ssh-keygen', '-lf', '-'], input=line, capture_output=True,
+                                     text=True, check=True).stdout.split()[1]
+        print(f'Found a device at {SURFACE_IP} with the fingerprint\n  {fingerprint}\n'
+              'To compare, run this on the Surface: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
+        if input('Is this your Surface? [y/N] ').strip().lower() not in ('y', 'yes'):
+            raise Failed('Not paired.')
+        known_hosts.write_text(line)
+        done = 'done'
+    try:
+        remote('true')
+    except Unreachable as error:
+        if 'Permission denied' not in str(error):
+            raise
+        print('The Surface does not know this PC yet. Enter the password of "user" on the Surface.', flush=True)
+        (Path.home() / '.ssh').mkdir(mode=0o700, exist_ok=True)  # ssh-copy-id keeps its temporary files there.
+        copied = subprocess.run(['ssh-copy-id', '-i', str(DEVICE / 'id_ed25519.pub'),
+                                 '-F', str(DEVICE / 'ssh_config'), '-o', 'BatchMode=no', 'surface'])
+        if copied.returncode:
+            raise Failed('The Surface did not accept this PC. Only Nura has a password: start Nura and run '
+                         'setup again.') from None
+        remote('true')
+        done = 'done'
+    print(f'Pairing: {done}')
+
+
+def setup_device_conf():
+    uuid = remote(READ_UUID).strip()
+    if not re.fullmatch('[0-9A-F]{4}-[0-9A-F]{4}', uuid):
+        raise Failed(f'Cannot read the ID of the boot partition from the Surface (got {uuid!r}).')
+    conf = DEVICE / 'device.conf'
+    if conf.exists():
+        if f'BOOT_UUID={uuid}' not in conf.read_text().splitlines():
+            raise Failed(f'{conf} belongs to another Surface: this one has BOOT_UUID={uuid}. Nothing was changed.')
+        print('Boot partition: already in place')
+        return
+    conf.write_text(f'BOOT_UUID={uuid}\n')
+    print(f'Boot partition: done, {uuid}')
+
+
+# --- commands
+
+def setup(args):
+    setup_network(args.interface)
+    setup_key()
+    setup_pairing()
+    setup_device_conf()
+    print('The Surface is set up. Next: ./surface status')
+
+
+def status(args):
+    try:
+        state = surface_status()
+        print('Running: ', state['running'])
+        print('Selected:', state['selected'] or 'unknown')
+        print('Stored:  ', ', '.join(state['releases']) or 'none')
+        print(f'Free:     {state["free"] / 1e6:.0f} MB')
+    except NoUpdater as error:
+        print('Running: ', booted()[1] or 'Nura')
+        print('Updates: ', error)
+    print('Power:   ', ', '.join(remote(READ_POWER).splitlines()) or 'not reported')
+    journal = subprocess.run(['journalctl', '--user', '-u', 'surface-display.service', '-g', 'visible ACK:',
+                              '-n', '1', '-o', 'short-iso', '-q', '--no-pager'], capture_output=True, text=True)
+    print('Display: ', 'last picture confirmed at ' + journal.stdout.split()[0] if journal.stdout else 'no picture confirmed yet')
+
+
+def update(args):
+    state = surface_status()
+    if args.release is None:
+        path = download_latest()
+    else:
+        path = next((p for p in (RELEASES / args.release, Path(args.release)) if p.is_dir()), None)
+        if path is None:
+            raise Failed(f'There is no release {args.release} on this PC.')
+    manifest, sums = check_release(path)
+    release = manifest['id']
+    if release == state['running']:
+        print(f'The Surface already runs {release}.')
+        return
+    if release in state['releases']:
+        try:
+            select_release(release)
+        except Unreachable:
+            raise
+        except Failed as error:
+            print(f'The stored copy of {release} is not usable ({error}).')
+            send_release(path, manifest, sums)
+    else:
+        send_release(path, manifest, sums)
+    restart_into(release)
+
+
+def rollback(args):
+    state = surface_status()
+    others = [release for release in state['releases'] if release != state['running']]
+    if not others:
+        raise Failed('The Surface has no other release to go back to.')
+    if len(others) > 1:
+        raise Failed(f'The Surface has more than one other release: {", ".join(others)}.\n'
+                     'Choose one with ./surface update RELEASE.')
+    select_release(others[0])
+    restart_into(others[0])
+
+
+def load(path):
+    loader = importlib.machinery.SourceFileLoader(path.name.replace('-', '_'), str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def rescue(args):
+    storage = load(ROOT / 'appliance/install/internal-efi-pc.py')
+    tool = load(ROOT / 'appliance/overlay/usr/sbin/surface-update')
+    with storage.mounted_target(args.id is not None) as (root, _):
+        if args.id is None:
+            print('Selected:', tool.selected(root) or 'unknown')
+            print('Stored:  ', ', '.join(tool.releases(root)) or 'none')
+        else:
+            tool.select(root, args.id)
+    if args.id is None:
+        print('To start another one: ./surface rescue ID')
+    else:
+        print(f'Selected {args.id}. Leave the storage mode on the Surface and restart it.')
+
+
+def ssh(args):
+    command = ssh_command(*args.command)
+    if args.command and sys.stdin.isatty() and sys.stdout.isatty():
+        command.insert(1, '-t')  # sudo on Nura asks for a password.
+    os.execvp('ssh', command)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog='./surface', description='Set up, update and repair the Surface RT second monitor.',
+        epilog='Connect the Surface to this PC with the ethernet cable, run "./surface setup" once, '
+               'and use "./surface update" from then on.')
+    commands = parser.add_subparsers(metavar='COMMAND', required=True)
+
+    def add(function, text):
+        command = commands.add_parser(function.__name__, help=text, description=text[0].upper() + text[1:] + '.')
+        command.set_defaults(function=function)
+        return command
+
+    add(setup, 'connect this PC to your Surface; safe to repeat').add_argument(
+        '--interface', metavar='NAME', help='ethernet port that leads to the Surface, if this PC has several')
+    add(status, 'show what the Surface runs, its free space, its power, and the last picture it confirmed')
+    add(update, 'install the newest release on the Surface and restart it').add_argument(
+        'release', metavar='RELEASE', nargs='?',
+        help='a release on this PC instead: its ID in releases/, or its directory')
+    add(rollback, 'go back to the other release that the Surface has stored, and restart it')
+    add(rescue, 'choose another release for a Surface that no longer starts; '
+                'it must be in the U-Boot mode "mount internal storage", connected with the USB cable').add_argument(
+        'id', metavar='ID', nargs='?', help='release to start; without it, only list what is stored')
+    add(ssh, 'open a command line on the Surface, or run one command there').add_argument(
+        'command', metavar='COMMAND', nargs=argparse.REMAINDER, help='command to run')
+    args = parser.parse_args(argv)
+    try:
+        args.function(args)
+    except (KeyboardInterrupt, EOFError):
+        print('\nStopped.', file=sys.stderr)
+        return 130
+    except (Failed, OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
+        print(f'surface: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

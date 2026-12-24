@@ -1,11 +1,11 @@
 #!/bin/bash
 # Usage: recovery-pc.sh status | select nura|<release-id> | restore
 # Run on the PC while the Surface is in U-Boot "mount internal storage" (UMS).
-# Touches only p1 (the vfat partition named in device.conf), mounted through udisks; never p2.
+# Touches only p1 (the vfat partition named in device/device.conf), mounted through udisks; never p2.
 set -euo pipefail
 die() { echo "recovery-pc: $*" >&2; exit 1; }
-CONF=$(dirname "$(dirname "$(realpath "$0")")")/device.conf
-[ -f "$CONF" ] || die "$CONF missing; copy device.conf.example and set BOOT_UUID"
+CONF=$(dirname "$(dirname "$(realpath "$0")")")/device/device.conf
+[ -f "$CONF" ] || die "$CONF missing; run ./surface setup"
 BOOT_UUID=$(sed -n 's/^BOOT_UUID=//p' "$CONF")
 [[ $BOOT_UUID =~ ^[0-9A-F]{4}-[0-9A-F]{4}$ ]] || die "BOOT_UUID in $CONF must look like 1234-ABCD"
 

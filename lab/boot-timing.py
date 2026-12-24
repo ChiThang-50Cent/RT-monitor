@@ -26,11 +26,6 @@ import subprocess
 import sys
 import time
 
-SSH_BASE = [
-    'ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=2',
-    '-o', 'StrictHostKeyChecking=yes',
-]
-
 
 def now():
     return time.monotonic(), time.time()
@@ -83,24 +78,27 @@ def tcp_probe(host, port, timeout=0.25):
         return 'unreachable'
 
 
-def ssh(host, user, key, known_hosts, host_key_alias, command, timeout=6):
-    argv = list(SSH_BASE) + [
-        '-i', str(key), '-o', 'UserKnownHostsFile=%s' % known_hosts,
-        '-o', 'HostKeyAlias=%s' % host_key_alias, '%s@%s' % (user, host), command,
-    ]
+def surface_address(config):
+    resolved = subprocess.run(['ssh', '-F', str(config), '-G', 'surface'],
+                              check=True, stdout=subprocess.PIPE, text=True).stdout
+    return re.search(r'^hostname (\S+)$', resolved, re.MULTILINE)[1]
+
+
+def ssh(config, command, timeout=6):
+    argv = ['ssh', '-F', str(config), '-T', '-o', 'ConnectTimeout=2', 'surface', command]
     try:
         return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(argv, 124, '', 'ssh timeout')
 
 
-def anchor_probe(host, user, key, known_hosts, host_key_alias):
+def anchor_probe(config):
     """Minimal auth+uptime probe: the anchor must not include later work."""
     command = 'cat /proc/uptime; echo ---; cat /proc/sys/kernel/random/boot_id'
-    return ssh(host, user, key, known_hosts, host_key_alias, command, timeout=6)
+    return ssh(config, command, timeout=6)
 
 
-def sample_probe(host, user, key, known_hosts, host_key_alias):
+def sample_probe(config):
     command = (
         'grep -o "appliance.release=[0-9a-f]*" /proc/cmdline; echo ---; '
         'for p in /proc/[0-9]*; do comm=$(cat "$p/comm" 2>/dev/null) || continue; '
@@ -111,7 +109,7 @@ def sample_probe(host, user, key, known_hosts, host_key_alias):
         'DISPLAY=:0 XAUTHORITY=/home/user/.Xauthority xset q >/dev/null 2>&1 '
         '&& echo X-OK || echo X-NO'
     )
-    return ssh(host, user, key, known_hosts, host_key_alias, command, timeout=8)
+    return ssh(config, command, timeout=8)
 
 
 def parse_anchor(text):
@@ -296,11 +294,8 @@ def resolve_out(path, force):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--host', default='10.42.0.2')
-    parser.add_argument('--user', default='user')
-    parser.add_argument('--key', default=str(Path.home() / '.ssh/surface_omp'))
-    parser.add_argument('--known-hosts', default='surface-known-hosts')
-    parser.add_argument('--host-key-alias', default='10.42.0.2')
+    parser.add_argument('--ssh-config', type=Path,
+                        default=Path(__file__).resolve().parents[1] / 'device/ssh_config')
     parser.add_argument('--carrier', default='enp5s0')
     parser.add_argument('--out', default=None)
     parser.add_argument('--countdown', type=int, default=10)
@@ -320,8 +315,9 @@ def main():
         out = resolve_out(args.out, args.force)
     except ValueError as exc:
         parser.error(str(exc))
+    host = surface_address(args.ssh_config)
     recorder = Recorder(out)
-    meta = {'host': args.host, 'interface': args.carrier, 'harness': 'sf009',
+    meta = {'host': host, 'interface': args.carrier, 'harness': 'sf009',
             'expected_release': args.expected_release, 'hz': 100,
             'host_boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
     recorder.add('host-boot-id', boot_id=meta['host_boot_id'])
@@ -329,15 +325,12 @@ def main():
 
     # Baseline boot id (previous session) while the device is still up.
     if args.shutdown:
-        result = ssh(args.host, args.user, args.key, args.known_hosts,
-                     args.host_key_alias, 'cat /proc/sys/kernel/random/boot_id',
-                     timeout=8)
+        result = ssh(args.ssh_config, 'cat /proc/sys/kernel/random/boot_id', timeout=8)
         if result.returncode == 0:
             meta['previous_boot_id'] = result.stdout.strip()
             recorder.add('previous-boot-id', boot_id=meta['previous_boot_id'])
         recorder.add('shutdown-requested')
-        poweroff = ssh(args.host, args.user, args.key, args.known_hosts,
-                       args.host_key_alias, 'doas -n /sbin/poweroff', timeout=8)
+        poweroff = ssh(args.ssh_config, 'doas -n /sbin/poweroff', timeout=8)
         if poweroff.returncode != 0:
             print('poweroff failed: %s %s' % (poweroff.stdout, poweroff.stderr))
             return 2
@@ -376,15 +369,14 @@ def main():
         if state != seen['carrier']:
             seen['carrier'] = state
             recorder.add('carrier-up' if state == '1' else 'carrier-state', carrier=state)
-        tcp = tcp_probe(args.host, 22)
+        tcp = tcp_probe(host, 22)
         if tcp != seen['tcp']:
             seen['tcp'] = tcp
             if tcp in ('refused', 'open'):
                 recorder.add('tcp-' + tcp)
         if tcp in ('refused', 'open') and not seen['auth']:
             start = time.monotonic()
-            result = anchor_probe(args.host, args.user, args.key, args.known_hosts,
-                                  args.host_key_alias)
+            result = anchor_probe(args.ssh_config)
             if result.returncode == 0:
                 end = time.monotonic()
                 parsed = parse_anchor(result.stdout)
@@ -397,8 +389,7 @@ def main():
                                  midpoint=round((start + end) / 2, 6),
                                  rtt=round(end - start, 6))
         if seen['auth'] and not (seen['xorg'] and seen['receiver']):
-            result = sample_probe(args.host, args.user, args.key, args.known_hosts,
-                                  args.host_key_alias)
+            result = sample_probe(args.ssh_config)
             if result.returncode == 0:
                 parsed = parse_sample(result.stdout)
                 if parsed.get('release'):

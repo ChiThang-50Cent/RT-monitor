@@ -14,9 +14,8 @@
 
 __pycache__/
 
-# Settings and identity of one device
-/device.conf
-/surface-known-hosts
+# Settings and keys of one device
+/device/
 
 # Agents
 AGENTS.md

@@ -33,20 +33,17 @@ class VerifyBootTargetTests(unittest.TestCase):
     def recorded(self):
         return self.record.read_text().splitlines()
 
-    def test_wifi_target_is_used_with_the_pinned_alias(self):
-        result = self.run_script('abc123', 'user@192.168.1.50')
+    def test_wifi_address_changes_only_the_address_of_the_pinned_host(self):
+        result = self.run_script('abc123', '192.168.1.50')
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         arguments = self.recorded()
-        self.assertIn('user@192.168.1.50', arguments)
-        self.assertIn('HostKeyAlias=10.42.0.2', arguments)
-        self.assertIn('StrictHostKeyChecking=yes', arguments)
-        self.assertIn('BatchMode=yes', arguments)
-        self.assertTrue(any(argument.endswith('surface-known-hosts') for argument in arguments))
+        self.assertEqual(arguments[arguments.index('-F') + 1], str(ROOT / 'device/ssh_config'))
+        self.assertEqual(arguments[arguments.index('-o'):][:3], ['-o', 'HostName=192.168.1.50', 'surface'])
 
-    def test_default_target_is_the_ethernet_address(self):
+    def test_default_target_uses_the_config_unchanged(self):
         result = self.run_script('abc123')
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('user@10.42.0.2', self.recorded())
+        self.assertEqual(self.recorded()[:4], ['-T', '-F', str(ROOT / 'device/ssh_config'), 'surface'])
 
     def test_requires_a_release_id(self):
         result = self.run_script()

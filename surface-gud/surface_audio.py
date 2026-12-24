@@ -32,14 +32,12 @@ import sys
 import time
 import wave
 
-DEFAULT_TARGET = "user@10.42.0.2"
 DEFAULT_SURFACE_IP = "10.42.0.2"
 DEFAULT_PORT = 24727  # Repurposes pre-existing open firewall port (ausweisapp2 exception)
 DEFAULT_SINK_NAME = "surface_rt_speakers"
 DEFAULT_DESCRIPTION = "Surface RT Speakers"
 DEFAULT_REMOTE_SINK = "alsa_output.platform-sound.stereo-fallback"
-DEFAULT_KEY = Path.home() / ".ssh/surface_omp"
-DEFAULT_KNOWN_HOSTS = Path(__file__).resolve().parent.parent / "surface-known-hosts"
+DEFAULT_SSH_CONFIG = Path(__file__).resolve().parent.parent / "device/ssh_config"
 
 REMOTE_RECEIVER_SCRIPT = """#!/usr/bin/python3
 \"\"\"Surface RT Audio Receiver Daemon.
@@ -194,24 +192,18 @@ WantedBy=default.target
 def ssh_cmd(args, remote_command):
     cmd = [
         "ssh",
+        "-F", str(args.ssh_config),
         "-T",
-        "-o", "BatchMode=yes",
-        "-o", "StrictHostKeyChecking=yes",
-        "-o", "ConnectTimeout=5",
         "-o", "ServerAliveInterval=3",
         "-o", "ServerAliveCountMax=2",
+        "surface", remote_command,
     ]
-    if args.key and Path(args.key).is_file():
-        cmd.extend(["-i", str(args.key)])
-    if args.known_hosts and Path(args.known_hosts).is_file():
-        cmd.extend(["-o", f"UserKnownHostsFile={args.known_hosts}"])
-    cmd.extend([args.target, remote_command])
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
 def deploy_remote_service(args):
     """Deploy receiver script and systemd user service onto Surface RT."""
-    print(f"Deploying audio receiver to {args.target}...")
+    print("Deploying audio receiver to the Surface...")
 
     # Upload receiver script
     upload_script_cmd = f"mkdir -p ~/.local/bin ~/.config/systemd/user && cat << 'EOF' > ~/.local/bin/surface-audio-receiver\n{REMOTE_RECEIVER_SCRIPT}\nEOF\nchmod +x ~/.local/bin/surface-audio-receiver"
@@ -463,9 +455,7 @@ def play_test_tone(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--target", default=DEFAULT_TARGET, help="SSH user@host for Surface RT")
-    parser.add_argument("--key", type=Path, default=DEFAULT_KEY, help="SSH private key")
-    parser.add_argument("--known-hosts", type=Path, default=DEFAULT_KNOWN_HOSTS, help="SSH known hosts file")
+    parser.add_argument("--ssh-config", type=Path, default=DEFAULT_SSH_CONFIG, help="SSH config with the host 'surface'")
     parser.add_argument("--surface-ip", default=DEFAULT_SURFACE_IP, help="Surface direct LAN IP")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="PulseAudio TCP listener port (default: 24727)")
     parser.add_argument("--sink-name", default=DEFAULT_SINK_NAME, help="Local PipeWire tunnel sink name")

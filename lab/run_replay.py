@@ -16,10 +16,7 @@ matrix = [(m, int(f)) for m, f in (e.split(':') for e in a.matrix.split(','))] *
 out = Path('/tmp/surface-latency-results') / (time.strftime('%Y%m%d-%H%M%S') + '-' + a.tag)
 out.mkdir(parents=True)
 unit = 'surface-latency-recover-' + str(os.getpid())
-ssh = ['ssh', '-T', '-i', str(Path.home() / '.ssh/surface_omp'),
-       '-o', f'UserKnownHostsFile={Path(__file__).resolve().parent.parent}/surface-known-hosts',
-       '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
-       'user@10.42.0.2']
+config = ['-F', str(Path(__file__).resolve().parent.parent / 'device/ssh_config')]
 remote = ('cd /home/user/surface-latency-lab && DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/10000 '
           'PYTHONPATH=/home/user GST_REGISTRY_UPDATE=no ')
 try:
@@ -39,13 +36,10 @@ try:
             f"\"--input\",\"clip.frames\",\"--pace\",\"{pace}\",\"--trace-out\",\"{name}.ndjson\"]);"
             "u=resource.getrusage(resource.RUSAGE_CHILDREN);"
             "print(json.dumps({\"rc\":r.returncode,\"wall\":time.monotonic()-t,\"user_s\":u.ru_utime,\"sys_s\":u.ru_stime}))'")
-        p = subprocess.run(ssh + [cmd], capture_output=True, text=True, timeout=120)
+        p = subprocess.run(['ssh', *config, '-T', 'surface', cmd], capture_output=True, text=True, timeout=120)
         (out / f'{name}.stdout').write_text(p.stdout)
         (out / f'{name}.stderr').write_text(p.stderr)
-        subprocess.run(['scp', '-i', str(Path.home() / '.ssh/surface_omp'),
-                        '-o', f'UserKnownHostsFile={Path(__file__).resolve().parent.parent}/surface-known-hosts',
-                        '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes',
-                        f'user@10.42.0.2:/home/user/surface-latency-lab/{name}.ndjson', str(out)],
+        subprocess.run(['scp', *config, f'surface:/home/user/surface-latency-lab/{name}.ndjson', str(out)],
                        timeout=60)
         print(json.dumps({'run': name, 'rc': p.returncode, 'tail': p.stdout[-400:]}), flush=True)
 finally:

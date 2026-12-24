@@ -45,6 +45,21 @@ def log(text):
     print(text, file=sys.stderr, flush=True)
 
 
+def receiver_command(config):
+    """The last two arguments are the host and the remote command; CursorSender relies on it."""
+    return ["ssh", "-F", str(config), "-T", "-o", "ServerAliveInterval=5",
+            "-o", "ServerAliveCountMax=2", "surface",
+            "DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/10000 "
+            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus GST_REGISTRY_UPDATE=no "
+            "exec /usr/bin/python3 /home/user/display_receiver.py"]
+
+
+def surface_address(config):
+    resolved = subprocess.run(["ssh", "-F", str(config), "-G", "surface"],
+                              check=True, stdout=subprocess.PIPE, text=True).stdout
+    return re.search(r"^hostname (\S+)$", resolved, re.MULTILINE)[1]
+
+
 class CursorSender:
     def __init__(self, connection, capture, name):
         self.connection = connection
@@ -552,17 +567,18 @@ class Connection:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", default="user@10.42.0.2")
-    parser.add_argument("--key", type=Path, default=Path.home() / ".ssh/surface_omp")
-    parser.add_argument("--known-hosts", type=Path,
-                        default=Path(__file__).resolve().parent.parent / "surface-known-hosts")
+    parser.add_argument("--ssh-config", type=Path,
+                        default=Path(__file__).resolve().parent.parent / "device/ssh_config")
     args = parser.parse_args()
+    if not args.ssh_config.is_file():
+        parser.error(f"{args.ssh_config} missing; run ./surface setup")
+    ssh = receiver_command(args.ssh_config)
+    host = surface_address(args.ssh_config)
     Gst.init(None)
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     loop = GLib.MainLoop()
     stopping = threading.Event()
     status = 0
-    host = args.target.rpartition("@")[2]
 
     def stop():
         stopping.set()
@@ -575,13 +591,6 @@ def main():
         if not stopping.is_set():
             status = 1
         stop()
-
-    ssh = ["ssh", "-T", "-i", str(args.key), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-           "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
-           "-o", f"UserKnownHostsFile={args.known_hosts}", "-o", "StrictHostKeyChecking=yes", args.target,
-           "DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/10000 "
-           "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus GST_REGISTRY_UPDATE=no "
-           "exec /usr/bin/python3 /home/user/display_receiver.py"]
 
     def locked():
         """GNOME refuses new virtual monitors exactly while its lock screen is active."""

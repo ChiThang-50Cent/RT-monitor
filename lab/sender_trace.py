@@ -723,10 +723,8 @@ class Connection:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", default="user@10.42.0.2")
-    parser.add_argument("--key", type=Path, default=Path.home() / ".ssh/surface_omp")
-    parser.add_argument("--known-hosts", type=Path,
-                        default=Path(__file__).resolve().parent.parent / "surface-known-hosts")
+    parser.add_argument("--ssh-config", type=Path,
+                        default=Path(__file__).resolve().parent.parent / "device/ssh_config")
     parser.add_argument("--receiver-path",
                         default="/home/user/surface-latency-lab/receiver_trace.py")
     parser.add_argument("--duration", type=float, default=120.0,
@@ -760,16 +758,12 @@ def main():
         parser.error("--credits must be in [1, 8]")
     if not 1 <= args.record_frames <= 1000:
         parser.error("--record-frames must be in [1, 1000]")
-    key = args.key.expanduser()
-    known_hosts = args.known_hosts.expanduser()
+    ssh_config = args.ssh_config.expanduser()
     args.output = args.output.expanduser()
     if args.record is not None:
         args.record = args.record.expanduser()
-    if not key.is_file():
-        log(f"sender_trace: SSH key not found: {key}")
-        return 2
-    if not known_hosts.is_file():
-        log(f"sender_trace: known-hosts not found: {known_hosts}")
+    if not ssh_config.is_file():
+        log(f"sender_trace: {ssh_config} missing; run ./surface setup")
         return 2
     if args.record is not None and args.record.resolve() == args.output.resolve():
         log("sender_trace: --record and --output must differ")
@@ -780,7 +774,7 @@ def main():
             return 2
 
     max_records = int(math.ceil(args.duration * FPS)) + args.credits + 8
-    log(f"sender_trace: target={args.target} receiver={args.receiver_path} "
+    log(f"sender_trace: receiver={args.receiver_path} "
         f"credits={args.credits} duration={args.duration:g}s "
         f"output={args.output} record={args.record} max_ack_records={max_records}")
     try:
@@ -867,10 +861,8 @@ def main():
             status = 1
             stop()
 
-    ssh = ["ssh", "-T", "-i", str(key), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-           "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
-           "-o", f"UserKnownHostsFile={known_hosts}", "-o", "StrictHostKeyChecking=yes",
-           args.target,
+    ssh = ["ssh", "-F", str(ssh_config), "-T",
+           "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "surface",
            "DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/10000 "
            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus GST_REGISTRY_UPDATE=no "
            f"exec /usr/bin/python3 {shlex.quote(args.receiver_path)}"]
@@ -1043,7 +1035,6 @@ def main():
             exit_status = 4
 
     summary = {
-        "target": args.target,
         "receiver_path": args.receiver_path,
         "credits": args.credits,
         "duration_s": args.duration,

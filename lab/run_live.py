@@ -61,9 +61,7 @@ try:
                                    '--output', str(out/'frames.ndjson'),
                                    *([] if a.watch else ['--record', str(out/'clip.frames')]),
                                    '--pump-fps', str(a.pump_fps),
-                                   f'--receiver-args=--vblank-step {a.vblank_step}',
-                                   '--key', str(Path.home() / '.ssh/surface_omp'),
-                                   '--known-hosts', str(lab.parent / 'surface-known-hosts')],
+                                   f'--receiver-args=--vblank-step {a.vblank_step}'],
                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   text=True, bufsize=1)
         processes.append(sender)

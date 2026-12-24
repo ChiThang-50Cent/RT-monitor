@@ -2,6 +2,7 @@ import importlib.util
 import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -26,6 +27,24 @@ class SenderAckTests(unittest.TestCase):
         sys.modules['display_sender'] = module
         spec.loader.exec_module(module)
         self.sender = module
+
+    def test_cursor_channel_reaches_the_same_host_as_the_video(self):
+        command = self.sender.receiver_command('/checkout/device/ssh_config')
+        connection = self.sender.Connection(command, threading.Event(), None)
+        cursor = self.sender.CursorSender(connection, None, 'surface-cursor-1').command
+        self.assertEqual(cursor[:3], ['ssh', '-F', '/checkout/device/ssh_config'])
+        self.assertIn('ControlPath=none', cursor)
+        self.assertEqual(cursor[-2], 'surface')
+        self.assertEqual(cursor[-1], command[-1] + ' --cursor-channel surface-cursor-1')
+
+    def test_address_to_probe_comes_from_the_ssh_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stub = Path(directory) / 'ssh'
+            stub.write_text('#!/bin/sh\n[ "$*" = "-F config -G surface" ] || exit 1\n'
+                            'printf "user user\\nhostname 192.0.2.7\\nhostkeyalias surface\\n"\n')
+            stub.chmod(0o755)
+            with mock.patch.dict(os.environ, PATH=f'{directory}:{os.environ["PATH"]}'):
+                self.assertEqual(self.sender.surface_address('config'), '192.0.2.7')
 
     def test_first_validated_ack_logged_once_per_connection(self):
         connection = self.sender.Connection([], threading.Event(), None)

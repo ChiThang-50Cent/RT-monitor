@@ -14,9 +14,7 @@ a = p.parse_args()
 out = Path('/tmp/surface-latency-results') / (time.strftime('%Y%m%d-%H%M%S') + '-checksum-' + a.tag)
 out.mkdir(parents=True)
 unit = 'surface-latency-recover-' + str(os.getpid())
-key = ['-i', str(Path.home() / '.ssh/surface_omp'),
-       '-o', f'UserKnownHostsFile={Path(__file__).resolve().parent.parent}/surface-known-hosts',
-       '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes']
+config = ['-F', str(Path(__file__).resolve().parent.parent / 'device/ssh_config')]
 remote = 'cd /home/user/surface-latency-lab && GST_REGISTRY_UPDATE=no '
 try:
     subprocess.run(['systemd-run', '--user', '--unit=' + unit, '--on-active=6min',
@@ -26,11 +24,11 @@ try:
     time.sleep(3)
     for n in range(a.runs):
         name = f'hashes-r{n}.json'
-        r = subprocess.run(['ssh', '-T', *key, 'user@10.42.0.2',
+        r = subprocess.run(['ssh', *config, '-T', 'surface',
                             remote + f'/usr/bin/python3 checksum_probe.py --input clip.frames --output {name}'],
                            capture_output=True, text=True, timeout=180)
         (out / f'r{n}.log').write_text(r.stdout + r.stderr)
-        subprocess.run(['scp', '-q', *key, f'user@10.42.0.2:/home/user/surface-latency-lab/{name}', str(out)],
+        subprocess.run(['scp', *config, '-q', f'surface:/home/user/surface-latency-lab/{name}', str(out)],
                        timeout=60)
         print(json.dumps({'run': n, 'rc': r.returncode, 'stdout': r.stdout.strip()[-300:],
                           'stderr': r.stderr.strip()[-300:]}), flush=True)
