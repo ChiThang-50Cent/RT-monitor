@@ -30,6 +30,8 @@ def snapshot(root):
 
 
 class InternalEfiTransactionTests(unittest.TestCase):
+    full = False
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -49,15 +51,22 @@ class InternalEfiTransactionTests(unittest.TestCase):
         self.identity = {'uuid': UUID, 'serial': 'fixture-device', 'disk_size': 1000000000}
         for name in efi.LAYOUT:
             put(self.target, name, ('original Nura ' + name).encode())
-        put(self.target, f'appliance/{efi.BASE_ID}/rootfs.squashfs', self.base)
+        if not self.full:
+            put(self.target, f'appliance/{efi.BASE_ID}/rootfs.squashfs', self.base)
         put(self.target, 'appliance/older/SHA256SUMS', b'old release remains')
         put(self.target, 'EFI/BOOT/BOOTARM.EFI', b'unknown but operator backed up firmware entry')
         put(self.target, 'startup.nsh', b'original startup')
-        payload = {'extension.squashfs': b'extension', 'initramfs': b'checked initramfs', 'zImage': b'proven kernel', 'tegra30-microsoft-surface-rt-efi.dtb': b'proven dtb'}
-        payload['release.conf'] = f'format=surface-extension-v1\nbase_id={efi.BASE_ID}\nbase_sha256={efi.BASE_SHA}\nextension_sha256={sha(payload["extension.squashfs"])}\n'.encode()
+        payload = {'initramfs': b'checked initramfs', 'zImage': b'proven kernel', 'tegra30-microsoft-surface-rt-efi.dtb': b'proven dtb'}
+        if self.full:
+            payload['rootfs.squashfs'] = b'complete root filesystem'
+        else:
+            payload['extension.squashfs'] = b'extension'
+            payload['release.conf'] = f'format=surface-extension-v1\nbase_id={efi.BASE_ID}\nbase_sha256={efi.BASE_SHA}\nextension_sha256={sha(payload["extension.squashfs"])}\n'.encode()
         shared = {name: ('proven ' + name).encode() for name in ('EFI/BOOT/BOOTARM.EFI', 'EFI/BOOT/bootshim-test.efi', 'EFI/BOOT/shell.efi', 'EFI/Microsoft/Boot/bootmgfw.efi', 'EFI/Microsoft/Boot/BCD', 'EFI/Microsoft/Boot/Fonts/segoe_slboot.ttf', 'EFI/Microsoft/Boot/Fonts/wgl4_boot.ttf')}
         shared['EFI/Microsoft/Boot/bootmgfw.efi'] = shared['EFI/BOOT/BOOTARM.EFI']
         identity = {'payload_sha256': {n: sha(b) for n, b in payload.items()}, 'shared_sha256': {n: sha(b) for n, b in shared.items()}}
+        if self.full:
+            identity['format'] = efi.FULL_FORMAT
         self.rid = sha(efi.canonical(identity))[:24]
         ns = f'appliance/{self.rid}/'
         contents = {ns + n: b for n, b in payload.items()}
@@ -71,7 +80,9 @@ class InternalEfiTransactionTests(unittest.TestCase):
             put(self.bundle, 'payload/' + name, data)
             order = 40 if name in ('EFI/BOOT/BOOTARM.EFI', 'EFI/Microsoft/Boot/bootmgfw.efi') else 30 if name == 'startup.nsh' else 10 if name.startswith(ns) else 20
             entries.append({'target': name, 'source': 'payload/' + name, 'sha256': sha(data), 'size': len(data), 'order': order})
-        self.manifest = {'schema': 1, 'release_id': self.rid, 'identity': identity, 'boot_uuid': UUID, 'filesystem': 'vfat', 'cmdline': cmdline, 'required_base': {'id': efi.BASE_ID, 'path': f'appliance/{efi.BASE_ID}/rootfs.squashfs', 'sha256': sha(self.base), 'size': len(self.base)}, 'files': entries}
+        self.manifest = {'schema': 1, 'release_id': self.rid, 'identity': identity, 'boot_uuid': UUID, 'filesystem': 'vfat', 'cmdline': cmdline, 'files': entries}
+        if not self.full:
+            self.manifest['required_base'] = {'id': efi.BASE_ID, 'path': f'appliance/{efi.BASE_ID}/rootfs.squashfs', 'sha256': sha(self.base), 'size': len(self.base)}
         self.save_manifest()
         self.original = snapshot(self.target)
 
@@ -153,6 +164,18 @@ class InternalEfiTransactionTests(unittest.TestCase):
         self.assertEqual(snapshot(self.target), self.original)
         self.assertFalse(self.backup.exists())
 
+    def test_capacity_counts_one_copy_of_the_largest_file(self):
+        mib = 1024 * 1024
+        manifest = {'files': [{'target': 'appliance/x/rootfs.squashfs', 'size': 170 * mib}, {'target': 'appliance/x/zImage', 'size': 8 * mib}]}
+        for free, fits in ((200, True), (190, False)):
+            fs = types.SimpleNamespace(f_frsize=4096, f_bsize=4096, f_bavail=free * mib // 4096)
+            with self.subTest(free=free), patch.object(efi.os, 'statvfs', return_value=fs):
+                if fits:
+                    self.transaction().capacity(manifest)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'insufficient capacity'):
+                        self.transaction().capacity(manifest)
+
     def test_backup_on_target_refused(self):
         with self.assertRaises(ValueError):
             efi.FilesystemTransaction(self.target, self.target / 'backup', self.identity)
@@ -214,6 +237,26 @@ class InternalEfiTransactionTests(unittest.TestCase):
                         recovered.restore()
                         self.assertEqual(snapshot(target), self.original)
 
+    def test_file_left_empty_by_a_power_cut_is_recoverable_only_while_pending(self):
+        for recovery in ('resume', 'restore'):
+            for cut in (f'appliance/{self.rid}/zImage', 'startup.nsh'):
+                with self.subTest(recovery=recovery, cut=cut):
+                    def interrupt(event, name):
+                        if (event, name) == ('after-rename', cut):
+                            raise OSError('power cut')
+                    with self.assertRaises(OSError):
+                        self.transaction(interrupt).install(self.bundle)
+                    (self.target / cut).write_bytes(b'')
+                    if recovery == 'resume':
+                        self.transaction().install(self.bundle)
+                        (self.target / cut).write_bytes(b'')
+                        with self.assertRaisesRegex(ValueError, 'unexpected target modification'):
+                            self.transaction().restore()
+                        (self.target / cut).write_bytes((self.bundle / 'payload' / cut).read_bytes())
+                    self.transaction().restore()
+                    self.assertEqual(snapshot(self.target), self.original)
+                    self.backup.rename(self.home / f'done-{recovery}-{cut.replace("/", "-")}')
+
     def test_interrupted_restore_converges(self):
         self.transaction().install(self.bundle)
         fired = []
@@ -248,6 +291,30 @@ class InternalEfiTransactionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'protected file changed'):
             self.transaction().restore()
         self.assertEqual(snapshot(self.target), before)
+
+
+class FullReleaseTransactionTests(InternalEfiTransactionTests):
+    """The same transaction guarantees for a bundle that carries its own root filesystem."""
+    full = True
+
+    def test_missing_or_changed_base_refuses_install(self):
+        """A full bundle installs without the frozen base, and may not name one."""
+        self.assertFalse((self.target / f'appliance/{efi.BASE_ID}').exists())
+        self.manifest['required_base'] = {'id': efi.BASE_ID}
+        self.save_manifest()
+        with self.assertRaisesRegex(ValueError, 'must not depend on a base'):
+            self.transaction().install(self.bundle)
+        self.assertEqual(snapshot(self.target), self.original)
+
+    def test_payload_of_the_other_format_is_refused(self):
+        self.manifest['identity']['payload_sha256']['extension.squashfs'] = self.manifest['identity']['payload_sha256'].pop('rootfs.squashfs')
+        rid = sha(efi.canonical(self.manifest['identity']))[:24]
+        namespace = self.bundle / 'payload/appliance'
+        (namespace / self.rid).rename(namespace / rid)
+        (self.bundle / 'manifest.json').write_text(efi.canonical(self.manifest).decode().replace(self.rid, rid))
+        with self.assertRaisesRegex(ValueError, 'incomplete namespaced boot payload'):
+            self.transaction().install(self.bundle)
+        self.assertEqual(snapshot(self.target), self.original)
 
 
 class ProductionDiscoveryTests(unittest.TestCase):

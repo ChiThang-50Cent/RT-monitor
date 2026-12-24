@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: build-kernel.sh OUT
 # Builds the pinned libre-tegra kernel with the tegra_vde cache-sync patch and the
-# running Surface config. Writes OUT/kernel/{zImage,tegra30-microsoft-surface-rt.dtb,
+# running Surface config. Writes OUT/kernel/{zImage,tegra30-microsoft-surface-rt{,-efi}.dtb,
 # kernel.release,config,modules/lib/modules/<release>}.
 set -euo pipefail
 OUT=$(realpath -m "$1")
@@ -49,7 +49,7 @@ fi
 rm -f "$OUT"/kernel/modules/lib/modules/*/build "$OUT"/kernel/modules/lib/modules/*/source
 
 cp "$BUILD/arch/arm/boot/zImage" "$OUT/kernel/zImage"
-cp "$BUILD/arch/arm/boot/dts/nvidia/tegra30-microsoft-surface-rt.dtb" "$OUT/kernel/"
+cp "$BUILD"/arch/arm/boot/dts/nvidia/tegra30-microsoft-surface-rt{,-efi}.dtb "$OUT/kernel/"
 cp "$BUILD/include/config/kernel.release" "$OUT/kernel/kernel.release"
 cp "$BUILD/.config" "$OUT/kernel/config"
 REL=$(cat "$OUT/kernel/kernel.release")

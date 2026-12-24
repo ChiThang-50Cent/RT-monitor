@@ -16,6 +16,7 @@ import sys
 BASE_ID = '6258b2a5368a'
 BASE_SHA = '48e1fb2c68aade6b2ae28faa14482ed332f67bcd27a2a3dc27449d3eae13516f'
 DEVICE_CONF = Path(__file__).resolve().parents[2] / 'device.conf'
+FULL_FORMAT = 'surface-full-efi-v1'
 RESERVE = 15 * 1024 * 1024
 LAYOUT = ('extlinux/extlinux.conf', 'vmlinuz', 'initramfs', 'dtbs/tegra30-microsoft-surface-rt.dtb')
 
@@ -79,17 +80,26 @@ def check_hash(value):
         raise ValueError('invalid SHA256')
 
 
+def is_full(manifest):
+    """A full bundle carries its own root filesystem; an extension bundle needs the frozen base."""
+    return manifest['identity'].get('format') == FULL_FORMAT
+
+
 def validate_manifest(manifest):
     if manifest['schema'] != 1 or manifest['boot_uuid'] != boot_uuid() or manifest['filesystem'] != 'vfat':
         raise ValueError('unsupported bundle or target')
     rid = manifest['release_id']
     if not re.fullmatch('[0-9a-f]{24}', rid) or hashlib.sha256(canonical(manifest['identity'])).hexdigest()[:24] != rid:
         raise ValueError('release identity mismatch')
-    base = manifest['required_base']
-    if base['id'] != BASE_ID or base['path'] != f'appliance/{BASE_ID}/rootfs.squashfs' or base['sha256'] != BASE_SHA:
-        raise ValueError('not the frozen base')
-    if type(base['size']) is not int or base['size'] <= 0:
-        raise ValueError('invalid base size')
+    if is_full(manifest):
+        if 'required_base' in manifest:
+            raise ValueError('full bundle must not depend on a base')
+    else:
+        base = manifest['required_base']
+        if base['id'] != BASE_ID or base['path'] != f'appliance/{BASE_ID}/rootfs.squashfs' or base['sha256'] != BASE_SHA:
+            raise ValueError('not the frozen base')
+        if type(base['size']) is not int or base['size'] <= 0:
+            raise ValueError('invalid base size')
     names = set()
     sources = set()
     entries = manifest['files']
@@ -129,7 +139,8 @@ def load_bundle(root):
     rid = manifest['release_id']
     namespace = f'appliance/{rid}/'
     identity = manifest['identity']
-    if set(identity['payload_sha256']) != {'extension.squashfs', 'release.conf', 'initramfs', 'zImage', 'tegra30-microsoft-surface-rt-efi.dtb'}:
+    system = {'rootfs.squashfs'} if is_full(manifest) else {'extension.squashfs', 'release.conf'}
+    if set(identity['payload_sha256']) != system | {'initramfs', 'zImage', 'tegra30-microsoft-surface-rt-efi.dtb'}:
         raise ValueError('incomplete namespaced boot payload')
     shared_names = {'EFI/BOOT/BOOTARM.EFI', 'EFI/BOOT/bootshim-test.efi', 'EFI/BOOT/shell.efi', 'EFI/Microsoft/Boot/bootmgfw.efi', 'EFI/Microsoft/Boot/BCD', 'EFI/Microsoft/Boot/Fonts/segoe_slboot.ttf', 'EFI/Microsoft/Boot/Fonts/wgl4_boot.ttf'}
     if set(identity['shared_sha256']) != shared_names:
@@ -141,10 +152,11 @@ def load_bundle(root):
     if set(actual) != expected_names or any(actual[name] != sha for name, sha in expected.items()):
         raise ValueError('payload does not match release identity')
     by_name = {entry['target']: safe_path(root, entry['source']) for entry in manifest['files']}
-    descriptor = (f'format=surface-extension-v1\nbase_id={BASE_ID}\nbase_sha256={BASE_SHA}\n'
-                  f"extension_sha256={actual[namespace + 'extension.squashfs']}\n")
-    if by_name[namespace + 'release.conf'].read_text() != descriptor:
-        raise ValueError('descriptor does not bind frozen base and extension')
+    if not is_full(manifest):
+        descriptor = (f'format=surface-extension-v1\nbase_id={BASE_ID}\nbase_sha256={BASE_SHA}\n'
+                      f"extension_sha256={actual[namespace + 'extension.squashfs']}\n")
+        if by_name[namespace + 'release.conf'].read_text() != descriptor:
+            raise ValueError('descriptor does not bind frozen base and extension')
     if by_name['surface-appliance-internal.id'].read_text() != f'surface-internal-efi-v1 {rid}\n':
         raise ValueError('internal marker identity mismatch')
     checksums = ''.join(f"{identity['payload_sha256'][name]}  {name}\n" for name in sorted(identity['payload_sha256']))
@@ -168,6 +180,11 @@ def sync_dir(path):
                 raise
     finally:
         os.close(fd)
+
+
+def sync_file(path):
+    with open(path, 'rb') as stream:
+        os.fsync(stream.fileno())
 
 
 def durable_json(path, value):
@@ -214,8 +231,9 @@ class FilesystemTransaction:
         info = os.statvfs(self.root)
         cluster = info.f_frsize or info.f_bsize
         rounded = lambda size: ((size + cluster - 1) // cluster) * cluster
+        # Each file is staged beside its target and then renamed over it, so the peak never exceeds
+        # the old files plus one copy of every new file.
         demand = sum(rounded(e['size']) for e in manifest['files'])
-        demand += max(rounded(e['size']) for e in manifest['files'])
         directories = {str(PurePosixPath(e['target']).parent) for e in manifest['files']}
         demand += (len(directories) + len(manifest['files']) + 8) * cluster
         demand += RESERVE
@@ -227,10 +245,11 @@ class FilesystemTransaction:
         for name in LAYOUT:
             if file_state(safe_path(self.root, name)) is None:
                 raise ValueError('missing Nura layout: ' + name)
-        base = manifest['required_base']
-        path = safe_path(self.root, base['path'])
-        if file_state(path) != base['sha256'] or path.stat().st_size != base['size']:
-            raise ValueError('frozen base mismatch')
+        if not is_full(manifest):
+            base = manifest['required_base']
+            path = safe_path(self.root, base['path'])
+            if file_state(path) != base['sha256'] or path.stat().st_size != base['size']:
+                raise ValueError('frozen base mismatch')
         for entry in manifest['files']:
             path = safe_path(self.root, entry['target'])
             prior = file_state(path)
@@ -270,12 +289,19 @@ class FilesystemTransaction:
         self.reconcile(receipt)
         return receipt
 
+    def torn(self, receipt, entry):
+        """Tell whether a power cut right after its rename left the pending file empty, as FAT can."""
+        name = entry['target']
+        path = safe_path(self.root, name)
+        return (receipt.get('pending') == name and path.exists() and path.stat().st_size == 0
+                and file_state(path) not in (receipt['before'][name], entry['sha256']))
+
     def reconcile(self, receipt):
         for entry in receipt['manifest']['files']:
             name = entry['target']
             path = safe_path(self.root, name)
             state = file_state(path)
-            if state not in (receipt['before'][name], entry['sha256']):
+            if state not in (receipt['before'][name], entry['sha256']) and not self.torn(receipt, entry):
                 raise ValueError('unexpected target modification: ' + name)
             temp = path.with_name(path.name + '.surface-txn')
             if temp.exists() or temp.is_symlink():
@@ -350,12 +376,20 @@ class FilesystemTransaction:
             os.replace(temporary, path)
             self.checkpoint('after-rename', name)
         sync_dir(path.parent)
+        if source is not None:
+            # On FAT the renamed directory entry has no size or data until the file's inode is written.
+            sync_file(path)
         receipt['pending'] = None
         self.save(receipt)
 
     def clear_pending(self, receipt):
         if receipt.get('pending'):
-            path = safe_path(self.root, receipt['pending'])
+            name = receipt['pending']
+            if any(self.torn(receipt, entry) for entry in receipt['manifest']['files']):
+                before = receipt['before'][name]
+                self.replace(receipt, name, self.backup / 'files' / name if before is not None else None, before)
+                return
+            path = safe_path(self.root, name)
             temp = path.with_name(path.name + '.surface-txn')
             if temp.exists():
                 temp.unlink()

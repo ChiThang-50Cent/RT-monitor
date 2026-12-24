@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a checked one-level extension and immutable internal EFI bundle locally."""
+"""Build an immutable internal EFI bundle from a full release, or as an extension over the frozen base."""
 import argparse
 import hashlib
 import importlib.util
@@ -10,9 +10,12 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import efi_kernel
 import package_payload
 
 HERE = Path(__file__).resolve().parent
+RELEASES = HERE.parent / 'releases'
+EFI_DTB = 'tegra30-microsoft-surface-rt-efi.dtb'
 spec = importlib.util.spec_from_file_location('internal_efi_pc', HERE / 'install/internal-efi-pc.py')
 efi = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(efi)
@@ -107,12 +110,26 @@ def reuse_payloads(bundle):
     return payloads, inventory, inputs
 
 
-def build(out, payload_from=None):
+def release_payloads(release, work):
+    """Take the payload of a full release from build.sh; return payload paths, input identity, and kernel arguments."""
+    release = release.expanduser().resolve()
+    sums = {name: sha for sha, name in (line.split() for line in (release / 'SHA256SUMS').read_text().splitlines())}
+    for name in ('manifest.json', 'rootfs.squashfs', 'initramfs', 'zImage', EFI_DTB):
+        if name not in sums or efi.file_state(release / name) != sums[name]:
+            raise ValueError('release file missing or changed: ' + name)
+    source = json.loads((release / 'manifest.json').read_text())
+    payloads = {name: release / name for name in ('rootfs.squashfs', 'initramfs', EFI_DTB)}
+    payloads['zImage'] = efi_kernel.package(release / 'zImage', work)
+    inputs = {'source_release_id': source['id'], 'source_kernel_sha256': sums['zImage']}
+    return payloads, inputs, source['cmdline'].split() + ['efi=noruntime']
+
+
+def build(out, payload_from=None, release=None):
     out = out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
-    base = Path.home() / f'surface-releases/{efi.BASE_ID}/rootfs.squashfs'
-    if efi.file_state(base) != efi.BASE_SHA:
-        raise ValueError('frozen base checksum mismatch')
+    base = RELEASES / efi.BASE_ID / 'rootfs.squashfs'
+    if release is None and efi.file_state(base) != efi.BASE_SHA:
+        raise ValueError('frozen base missing or changed: ' + str(base))
     proven = HERE.parent / 'nura/coldboot/nv-efi-kernel-probe'
     original = json.loads((proven / 'manifest.json').read_text())
     package = proven / 'package'
@@ -121,10 +138,16 @@ def build(out, payload_from=None):
             raise ValueError('proven EFI source mismatch: ' + name)
     with tempfile.TemporaryDirectory(prefix='.internal-efi-', dir=out) as temporary:
         work = Path(temporary)
-        if payload_from is None:
-            payloads, inventory, inputs = build_payloads(work, base, package)
+        inventory = None
+        if release is not None:
+            payloads, inputs, args = release_payloads(release, work)
         else:
-            payloads, inventory, inputs = reuse_payloads(payload_from)
+            if payload_from is None:
+                payloads, inventory, inputs = build_payloads(work, base, package)
+            else:
+                payloads, inventory, inputs = reuse_payloads(payload_from)
+            proven_line = next(line for line in (package / 'startup.nsh').read_text().splitlines() if line.startswith('\\zImage '))
+            args = proven_line.split()[3:]
         artifact = work / 'bundle'
         artifact.mkdir()
         shared = {name: package / name for name in original['output_sha256'] if name.startswith('EFI/')}
@@ -133,7 +156,11 @@ def build(out, payload_from=None):
         loader = work / 'surface-boot.efi'
         subprocess.run(['bash', str(HERE / 'efi-loader/build.sh'), str(loader)], check=True)
         shared['EFI/BOOT/shell.efi'] = loader
-        identity = {'format': 'surface-internal-efi-v1', 'base_id': efi.BASE_ID, 'base_sha256': efi.BASE_SHA, 'descriptor_sha256': efi.digest(payloads['release.conf']), 'payload_sha256': {name: efi.digest(path) for name, path in payloads.items()}, 'shared_sha256': {name: efi.digest(path) for name, path in shared.items()}, 'source_manifest_sha256': efi.digest(proven / 'manifest.json'), 'installer_sha256': efi.digest(HERE / 'install/internal-efi-pc.py'), 'builder_sha256': efi.digest(Path(__file__)), 'compression': 'gzip'}
+        if release is not None:
+            identity = {'format': efi.FULL_FORMAT}
+        else:
+            identity = {'format': 'surface-internal-efi-v1', 'base_id': efi.BASE_ID, 'base_sha256': efi.BASE_SHA, 'descriptor_sha256': efi.digest(payloads['release.conf'])}
+        identity |= {'payload_sha256': {name: efi.digest(path) for name, path in payloads.items()}, 'shared_sha256': {name: efi.digest(path) for name, path in shared.items()}, 'source_manifest_sha256': efi.digest(proven / 'manifest.json'), 'installer_sha256': efi.digest(HERE / 'install/internal-efi-pc.py'), 'builder_sha256': efi.digest(Path(__file__)), 'compression': 'gzip'}
         identity.update(inputs)
         rid = hashlib.sha256(efi.canonical(identity)).hexdigest()[:24]
         namespace = f'appliance/{rid}'
@@ -152,8 +179,6 @@ def build(out, payload_from=None):
         marker = work / 'surface-appliance-internal.id'
         marker.write_text(f'surface-internal-efi-v1 {rid}\n')
         add(marker, marker.name, 20)
-        proven_line = next(line for line in (package / 'startup.nsh').read_text().splitlines() if line.startswith('\\zImage '))
-        args = proven_line.split()[3:]
         args = [f'appliance.release={rid}' if arg.startswith('appliance.release=') else arg for arg in args]
         args.append(f'appliance.boot_uuid={efi.boot_uuid()}')
         prefix = '\\' + namespace.replace('/', '\\') + '\\'
@@ -164,8 +189,11 @@ def build(out, payload_from=None):
         copy(package / 'initramfs', artifact / 'recovery/proven-initramfs')
         copy(proven / 'manifest.json', artifact / 'recovery/source-manifest.json')
         copy(HERE / 'install/internal-efi-pc.py', artifact / 'internal-efi-pc.py')
-        copy(inventory, artifact / 'package-inventory.json')
-        manifest = {'schema': 1, 'release_id': rid, 'identity': identity, 'boot_uuid': efi.boot_uuid(), 'filesystem': 'vfat', 'source_manifest_sha256': identity['source_manifest_sha256'], 'cmdline': cmdline, 'required_base': {'id': efi.BASE_ID, 'path': f'appliance/{efi.BASE_ID}/rootfs.squashfs', 'sha256': efi.BASE_SHA, 'size': base.stat().st_size}, 'files': sorted(files, key=lambda e: (e['order'], e['target']))}
+        if inventory is not None:
+            copy(inventory, artifact / 'package-inventory.json')
+        manifest = {'schema': 1, 'release_id': rid, 'identity': identity, 'boot_uuid': efi.boot_uuid(), 'filesystem': 'vfat', 'source_manifest_sha256': identity['source_manifest_sha256'], 'cmdline': cmdline, 'files': sorted(files, key=lambda e: (e['order'], e['target']))}
+        if release is None:
+            manifest['required_base'] = {'id': efi.BASE_ID, 'path': f'appliance/{efi.BASE_ID}/rootfs.squashfs', 'sha256': efi.BASE_SHA, 'size': base.stat().st_size}
         (artifact / 'manifest.json').write_bytes(efi.canonical(manifest) + b'\n')
         efi.load_bundle(artifact)
         final = out / rid
@@ -173,7 +201,7 @@ def build(out, payload_from=None):
             if (final / 'manifest.json').read_bytes() != (artifact / 'manifest.json').read_bytes():
                 raise ValueError('existing release ID has different content')
             efi.load_bundle(final)
-            if efi.digest(final / 'package-inventory.json') != identity['package_inventory_sha256']:
+            if inventory is not None and efi.digest(final / 'package-inventory.json') != identity['package_inventory_sha256']:
                 raise ValueError('existing package inventory checksum mismatch')
         else:
             for path in artifact.rglob('*'):
@@ -193,9 +221,11 @@ def build(out, payload_from=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--payload-from', type=Path, help='reuse the extension, initramfs, and kernel of this built bundle')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--release', type=Path, help='package this full release from build.sh; needs no frozen base')
+    source.add_argument('--payload-from', type=Path, help='reuse the extension, initramfs, and kernel of this built extension bundle')
     options = parser.parse_args()
     try:
-        build(options.out, options.payload_from)
+        build(options.out, options.payload_from, options.release)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         parser.exit(1, f'build-internal-efi: {exc}\n')

@@ -2,7 +2,7 @@
 """SF-009 diagnostic boot-trace candidate, built strictly from 406ba.
 
 Reads the verified installed production bundle (default
-~/surface-releases/internal-efi/406ba1402f888dcd70fff83c), keeps its zImage,
+releases/internal-efi/406ba1402f888dcd70fff83c), keeps its zImage,
 device tree, EFI assets, base release and extension content, and adds only:
 
   - lab/boot-diag/init          instrumented initramfs /init (SF009 markers)
@@ -90,9 +90,9 @@ def apply_modes(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path,
-                        default=Path.home() / 'surface-releases/internal-efi' / SOURCE_RID)
+                        default=REPO / 'releases/internal-efi' / SOURCE_RID)
     parser.add_argument('--out', type=Path,
-                        default=Path.home() / 'surface-releases/boot-diag-sf009')
+                        default=REPO / 'releases/boot-diag-sf009')
     parser.add_argument('--init', type=Path, default=HERE / 'init')
     parser.add_argument('--collector', type=Path, default=HERE / 'surface-boot-trace')
     parser.add_argument('--mark-service', type=Path,
@@ -104,7 +104,7 @@ def main():
     manifest = json.loads((source / 'manifest.json').read_text())
     if manifest['release_id'] != SOURCE_RID:
         raise SystemExit('source is not the installed 406ba release')
-    base = Path.home() / f'surface-releases/{BASE_ID}/rootfs.squashfs'
+    base = REPO / f'releases/{BASE_ID}/rootfs.squashfs'
     if sha256(base) != BASE_SHA or base.stat().st_size != BASE_SIZE:
         raise SystemExit('frozen base mismatch')
     for entry in manifest['files']:

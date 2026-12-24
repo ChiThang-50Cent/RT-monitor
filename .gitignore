@@ -8,6 +8,10 @@
 /.venv/
 
 /lab/clip.frames
+
+# Built releases; an installed EFI extension needs its base from here
+/releases/
+
 __pycache__/
 
 # Settings and identity of one device
