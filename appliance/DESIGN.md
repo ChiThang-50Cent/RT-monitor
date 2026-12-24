@@ -112,6 +112,8 @@ Three properties of FAT shaped this:
 
 `tests/check_update_power_cut.py` cuts the power after every single disk write of an update, on a small FAT image. The selected release was complete at every cut. With repeated updates and forced cache flushes (December 2026), the next update succeeded after all 3,663 cuts. Without `dirsync`, 19 of 3,575 cuts left a directory that `fsck.fat` could not repair. Without the repair, most cuts blocked the next update. All of this ran on a PC, not on the Surface.
 
+After an update the PC shuts the Surface down, and the owner starts it with Power. `reboot` hung on the one try on hardware (2026-12-24): black screen, and the Ethernet link never dropped. The cause is not known.
+
 There is no automatic rollback. A release that does not start needs `./surface rescue` over the A-to-A cable.
 
 Software reboot into APX was designed once (`docs/agent-history/SF-003/`) and is removed. It still needed the A-to-A cable, carried an electrical risk, and could not run when the OS was broken. Network updates make it unnecessary.

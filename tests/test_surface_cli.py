@@ -83,7 +83,7 @@ if verb:
     if verb[1] == 'select':
         state['selected'] = json.loads(sys.stdin.read())['id']
     finish(json.dumps({key: state[key] for key in ('running', 'selected', 'releases', 'free')}) + '\n')
-if command == 'doas -n /sbin/reboot':
+if command == 'doas -n /sbin/poweroff':
     state['running'] = state['boots'] or state['selected']
     state['boot_id'] += '+'
     state['down'] = state['dies']
@@ -189,6 +189,7 @@ class UpdateTests(CliTestCase):
             self.assertEqual(entry['sha256'], hashlib.sha256(data).hexdigest())
         self.assertEqual(body, b'')
         self.assertEqual(self.state()['running'], NEW)
+        self.assertIn('press and release Power', out)
         self.assertIn(f'The Surface runs {NEW}.', out)
 
     def test_the_updater_on_the_surface_accepts_what_the_pc_sends(self):

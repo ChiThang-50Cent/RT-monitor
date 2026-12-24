@@ -24,7 +24,7 @@ PC_IP = '10.42.0.1'
 SURFACE_IP = '10.42.0.2'
 UPDATER = '/usr/sbin/surface-update'
 NO_UPDATER = 69
-BOOT_LIMIT = 180
+BOOT_LIMIT = 600  # The owner has to press Power.
 BOOT_POLL = 2
 # Name on the Surface: name in releases/<id>/.
 PAYLOAD = {
@@ -129,13 +129,16 @@ def booted():
     return boot_id, release and release[1]
 
 
-def restart_into(release):
+def start(release):
+    """Shut the Surface down and wait until the owner has started it into the release."""
     before, _ = booted()
-    print(f'Restarting the Surface. This can take up to {BOOT_LIMIT} seconds.', flush=True)
     try:
-        remote('doas -n /sbin/reboot')
+        # Not reboot: the Surface hung with a black screen when it restarted itself.
+        remote('doas -n /sbin/poweroff')
     except Unreachable:
         pass  # The Surface may cut the connection before it answers.
+    print('The Surface is shutting down. When its screen has been dark for 10 seconds, press and release Power.\n'
+          f'Waiting for it for up to {BOOT_LIMIT // 60} minutes.', flush=True)
     deadline = time.monotonic() + BOOT_LIMIT
     while True:
         time.sleep(BOOT_POLL)
@@ -146,7 +149,8 @@ def restart_into(release):
         if now != before:
             break
         if time.monotonic() > deadline:
-            raise Failed(f'The Surface did not come back within {BOOT_LIMIT} seconds.\n'
+            raise Failed(f'The Surface did not come back within {BOOT_LIMIT // 60} minutes.\n'
+                         f'{release} is selected and starts the next time you press Power.\n'
                          'If its screen works, wait a little and run ./surface status.\n'
                          'If it does not start, put it in the U-Boot mode "mount internal storage" '
                          '(docs/operate.md) and run ./surface rescue.')
@@ -397,7 +401,7 @@ def update(args):
             send_release(path, manifest, sums)
     else:
         send_release(path, manifest, sums)
-    restart_into(release)
+    start(release)
 
 
 def rollback(args):
@@ -409,7 +413,7 @@ def rollback(args):
         raise Failed(f'The Surface has more than one other release: {", ".join(others)}.\n'
                      'Choose one with ./surface update RELEASE.')
     select_release(others[0])
-    restart_into(others[0])
+    start(others[0])
 
 
 def load(path):
@@ -431,7 +435,7 @@ def rescue(args):
     if args.id is None:
         print('To start another one: ./surface rescue ID')
     else:
-        print(f'Selected {args.id}. Leave the storage mode on the Surface and restart it.')
+        print(f'Selected {args.id}. Leave the storage mode on the Surface, power it off, and start it with Power.')
 
 
 def ssh(args):
@@ -456,10 +460,10 @@ def main(argv=None):
     add(setup, 'connect this PC to your Surface; safe to repeat').add_argument(
         '--interface', metavar='NAME', help='ethernet port that leads to the Surface, if this PC has several')
     add(status, 'show what the Surface runs, its free space, its power, and the last picture it confirmed')
-    add(update, 'install the newest release on the Surface and restart it').add_argument(
+    add(update, 'install the newest release on the Surface and shut it down; you start it with Power').add_argument(
         'release', metavar='RELEASE', nargs='?',
         help='a release on this PC instead: its ID in releases/, or its directory')
-    add(rollback, 'go back to the other release that the Surface has stored, and restart it')
+    add(rollback, 'go back to the other release that the Surface has stored, and shut it down; you start it with Power')
     add(rescue, 'choose another release for a Surface that no longer starts; '
                 'it must be in the U-Boot mode "mount internal storage", connected with the USB cable').add_argument(
         'id', metavar='ID', nargs='?', help='release to start; without it, only list what is stored')
