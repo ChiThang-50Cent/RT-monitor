@@ -195,9 +195,9 @@ This works on a Surface that starts with the Power button alone and already runs
 
 	To install your own build instead, run `appliance/build.sh` and then `./surface update <id>` with the ID that it prints.
 
-The Surface shows the progress instead of the PC's picture, then shuts down and starts again by itself. The command waits up to 10 minutes and confirms that the new release runs. If the screen is still dark 2 minutes after the shutdown, press and release **Power**.
+The Surface shows the progress instead of the PC's picture, then shuts down. It should start again by itself, but this does not work yet: on the developer's Surface, the shutdown hangs with a black screen. If the screen is still dark after 2 minutes, hold **Power** for about 15 seconds, release it, wait 5 seconds, and press it once. The new release is already stored at that point. The command waits up to 10 minutes and confirms that the new release runs.
 
-A release older than this function shows no progress and does not start again by itself: press and release **Power** once its screen has been dark for 10 seconds. Do not use **Restart Surface** in such a release. It hung on the developer's Surface with a black screen. If that happens, hold **Power** until the Surface is off, then press it once.
+**Restart Surface** on the idle screen hangs in the same way. A release older than `d48a477e6833` shows no progress.
 
 The Surface keeps two releases: the one that ran before the update and the new one. An update deletes older ones, except a release that `extlinux.conf` names. If the update stops halfway, or the cable or power fails, the Surface still starts a complete release. Run the same command again.
 

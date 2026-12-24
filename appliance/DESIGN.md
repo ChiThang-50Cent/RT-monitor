@@ -114,6 +114,8 @@ Three properties of FAT shaped this:
 
 `surface-update restart` does not use `reboot`, which hung on the one try on hardware (2026-12-24): black screen, and the Ethernet link never dropped. The cause is not known. Instead it sets the alarm of the clock in the power chip to 45 seconds and shuts down. According to its data sheet, the chip switches on from the off state when the alarm fires, so the firmware sees a normal cold start. If the alarm cannot be set, the PC shuts the Surface down and the owner presses Power.
 
+This does not work yet. On hardware (2026-12-25), two shutdowns hung like the reboot, one of them with the alarm set. In that one the Surface answered pings for about 10 seconds, then stopped, while the Ethernet link stayed up for more than 5 minutes. The owner had to hold Power. The cause is not known.
+
 During an install and a restart, `surface-update` holds a lock on `/run/surface-update.notice` and writes one line into it. While the lock is held, `surface-idle` takes the display from the receiver and shows the line. The lock ends with the process, so a crashed update cannot keep the display. `surface-idle` waits 5 more seconds, so that the PC's picture does not flash between the install and the restart.
 
 There is no automatic rollback. A release that does not start needs `./surface rescue` over the A-to-A cable.
