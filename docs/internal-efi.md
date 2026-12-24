@@ -60,7 +60,7 @@ There are two kinds of bundle:
 
 After a full bundle with network updates runs, later releases do not need this page: [`./surface update`](operate.md#update-the-appliance) sends them over Ethernet. Install a bundle again only to change the EFI boot files.
 
-**Use a full bundle.** The developer's Surface runs one, `3f74638703d6aeda2afbb7c4`, since 2026-12-24. It boots with the Power button and passes `verify-boot.sh`. Power confirmation and touch have not been checked in it.
+**Use a full bundle.** The developer's Surface was installed with one, `3f600e3754a3300bd96e804d`, on 2026-12-24, and has received its later releases over Ethernet.
 
 Another extension can hardly be built. That takes the base `rootfs.squashfs`, the matching `~/.cache/surface-appliance/out/kernel/`, and the Alpine edge packages in `appliance/packages-6258b2a5368a.lock`. The PC copies of the packages are lost, and Alpine has deleted many of them. The installer still accepts extension bundles and restores their backups.
 
