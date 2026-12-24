@@ -195,9 +195,9 @@ This works on a Surface that starts with the Power button alone and already runs
 
 	To install your own build instead, run `appliance/build.sh` and then `./surface update <id>` with the ID that it prints.
 
-The Surface shows the progress instead of the PC's picture, then shuts down. It should start again by itself, but this does not work yet: on the developer's Surface, the shutdown hangs with a black screen. If the screen is still dark after 2 minutes, hold **Power** for about 15 seconds, release it, wait 5 seconds, and press it once. The new release is already stored at that point. The command waits up to 10 minutes and confirms that the new release runs.
+The Surface shows the progress instead of the PC's picture, then shuts down and starts again by itself. On the developer's Surface, this restart took 80 seconds. The command waits up to 10 minutes and confirms that the new release runs.
 
-**Restart Surface** on the idle screen hangs in the same way. A release older than `d48a477e6833` shows no progress.
+Releases up to `d48a477e6833` hang with a black screen when they shut down or restart. This includes the shutdown at the end of an update that such a release receives. The new release is already stored at that point. If the screen is still dark after 2 minutes, hold **Power** for about 15 seconds, release it, wait 5 seconds, and press it once. On the developer's Surface, unplugging the charger for 5 seconds also works.
 
 The Surface keeps two releases: the one that ran before the update and the new one. An update deletes older ones, except a release that `extlinux.conf` names. If the update stops halfway, or the cable or power fails, the Surface still starts a complete release. Run the same command again.
 
@@ -219,7 +219,7 @@ There is no automatic rollback. If the new release does not start, or starts wit
 
 3. Press a button on the Surface to leave the USB disk mode, power it off, and start it with **Power**.
 
-Updates were tested in an emulator, including damaged transfers, a full partition, and simulated power cuts. On the developer's Surface, one update was sent, stored, and started (`887a6233dd69`, 2026-12-24). No transfer was interrupted there.
+Updates were tested in an emulator, including damaged transfers, a full partition, and simulated power cuts. On the developer's Surface, six updates were sent, stored, and started (December 2026). The last one, to `90478f76a8a0`, took 2 minutes from the command to the new release, without a key press. No transfer was interrupted there.
 
 An update replaces the kernel and the OS. It does not change the EFI boot files; those still need the [cable install](internal-efi.md).
 
@@ -241,7 +241,7 @@ Delete only releases that are not the current default and not listed in `/boot/e
 
 ## Change the code on the Surface
 
-Files under `appliance/overlay/` change only the root filesystem. `surface-kernel.config` and the kernel patch change the kernel.
+Files under `appliance/overlay/` change only the root filesystem. `surface-kernel.config` and the kernel patches change the kernel.
 
 `display_receiver.py`, `surface_xv.py`, `surface_protocol.py`, `surface_power.py`, and `surface_cursor.py` under `surface-gud/` have copies in `appliance/overlay/home/user/`. Update both copies before you build. Rebuild the PC helper with `sh surface-gud/build-cursor-capture.sh` after changing `surface_cursor_capture.c`. Update both endpoints together.
 

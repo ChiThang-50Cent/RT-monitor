@@ -1,0 +1,57 @@
+Subject: [PATCH] regulator: tps65910: do not clear external sleep control at shutdown
+
+On the Surface RT, vdd_cpu is assigned to EN1. The shutdown hook clears that
+assignment while the CPU still runs, and the machine hangs there before the
+power-off and restart handlers run. The last line on the screen with
+initcall_debug is "tps65910-pmic tps65910-pmic: shutdown". Without the hook the
+Surface powers off.
+
+Both handlers reset the chip, so this hook has nothing to prepare for the
+bootloader on this board.
+
+--- a/drivers/regulator/tps65910-regulator.c
++++ b/drivers/regulator/tps65910-regulator.c
+@@ -1221,43 +1221,12 @@
+ 	return 0;
+ }
+ 
+-static void tps65910_shutdown(struct platform_device *pdev)
+-{
+-	struct tps65910_reg *pmic = platform_get_drvdata(pdev);
+-	int i;
+-
+-	/*
+-	 * Before bootloader jumps to kernel, it makes sure that required
+-	 * external control signals are in desired state so that given rails
+-	 * can be configure accordingly.
+-	 * If rails are configured to be controlled from external control
+-	 * then before shutting down/rebooting the system, the external
+-	 * control configuration need to be remove from the rails so that
+-	 * its output will be available as per register programming even
+-	 * if external controls are removed. This is require when the POR
+-	 * value of the control signals are not in active state and before
+-	 * bootloader initializes it, the system requires the rail output
+-	 * to be active for booting.
+-	 */
+-	for (i = 0; i < pmic->num_regulators; i++) {
+-		int err;
+-		if (!pmic->rdev[i])
+-			continue;
+-
+-		err = tps65910_set_ext_sleep_config(pmic, i, 0);
+-		if (err < 0)
+-			dev_err(&pdev->dev,
+-				"Error in clearing external control\n");
+-	}
+-}
+-
+ static struct platform_driver tps65910_driver = {
+ 	.driver = {
+ 		.name = "tps65910-pmic",
+ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ 	.probe = tps65910_probe,
+-	.shutdown = tps65910_shutdown,
+ };
+ 
+ static int __init tps65910_init(void)

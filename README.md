@@ -53,6 +53,7 @@ The current sender captures cursor metadata separately and sends it over a secon
 | `appliance/overlay/` | Files copied over the Alpine root filesystem |
 | `bootloader/` | Boot configuration table (BCT), U-Boot configuration, and the boot menu patch |
 | `tegra-vde-cache-sync/` | Kernel patch that skips a redundant cache sync in the Tegra video decoder |
+| `tps65910-shutdown/` | Kernel patch that stops the Surface from hanging when it shuts down or restarts |
 | `lab/` | Latency, replay, and checksum tests |
 | `tests/` | Tests that run on the PC without a Surface |
 | `surface-kernel.config` | Kernel configuration, identical to the one Nura runs |
@@ -75,7 +76,7 @@ Copyright (C) 2026 Thang Nguyen Chi. RT-monitor is licensed under the [GNU Gener
 | File | License |
 | --- | --- |
 | `bootloader/u-boot-bootmenu.patch` | The license of the U-Boot file it changes |
-| `tegra-vde-cache-sync/tegra-vde-cache-sync.patch`, `surface-kernel.config` | The Linux kernel's license, GPL-2.0 |
+| `tegra-vde-cache-sync/tegra-vde-cache-sync.patch`, `tps65910-shutdown/tps65910-shutdown.patch`, `surface-kernel.config` | The Linux kernel's license, GPL-2.0 |
 | `bootloader/surface-rt.bct` | Boot configuration data captured from the device. Not this project's work, and no license is granted for it. |
 
 The build scripts download other software, such as Alpine packages and Wi-Fi firmware, under its own licenses. The files attached to a release contain such software too; the release notes say where its source is.

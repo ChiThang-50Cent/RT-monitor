@@ -133,7 +133,7 @@ def start(release):
     """Restart the Surface and wait until it runs the release."""
     before, _ = booted()
     print('The Surface shuts down and starts again by itself.\n'
-          'If its screen is still dark after 2 minutes, press and release Power.', flush=True)
+          'If its screen is still dark after 2 minutes, hold Power for 15 seconds, then press it once.', flush=True)
     try:
         # A release without "restart", or a Surface that cannot set its alarm, waits for the Power button.
         remote(f'doas -n {UPDATER} restart || doas -n /sbin/poweroff')

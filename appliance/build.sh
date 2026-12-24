@@ -37,7 +37,7 @@ cat > "$tmp/manifest.json" <<EOF
   "id": "$id",
   "cmdline": "$BASE_CMDLINE appliance.release=$id",
   "kernel_release": "$(cat "$OUT/kernel/kernel.release")",
-  "kernel_patch_sha256": "$(sha256sum < "$REPO/tegra-vde-cache-sync/tegra-vde-cache-sync.patch" | cut -d' ' -f1)",
+  "kernel_patches_sha256": "$(cat "$REPO"/{tegra-vde-cache-sync/tegra-vde-cache-sync,tps65910-shutdown/tps65910-shutdown}.patch | sha256sum | cut -d' ' -f1)",
   "kernel_config_sha256": "$(sha256sum < "$OUT/kernel/config" | cut -d' ' -f1)",
   "packages_lock_sha256": "$(sha256sum < "$HERE/packages.lock" | cut -d' ' -f1)"
 }

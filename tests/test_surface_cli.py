@@ -189,7 +189,7 @@ class UpdateTests(CliTestCase):
             self.assertEqual(entry['sha256'], hashlib.sha256(data).hexdigest())
         self.assertEqual(body, b'')
         self.assertEqual(self.state()['running'], NEW)
-        self.assertIn('press and release Power', out)
+        self.assertIn('hold Power for 15 seconds', out)
         self.assertIn(f'The Surface runs {NEW}.', out)
 
     def test_the_updater_on_the_surface_accepts_what_the_pc_sends(self):
