@@ -17,6 +17,9 @@ import time
 # A stale per-user registry can hide the installed NVENC element. Process-local only.
 os.environ["GST_REGISTRY"] = "/dev/null"
 os.environ["GST_REGISTRY_UPDATE"] = "no"
+# The color conversion needs a GPU context but no window.
+os.environ["GST_GL_PLATFORM"] = "egl"
+os.environ["GST_GL_WINDOW"] = "surfaceless"
 import gi
 
 gi.require_version("Gio", "2.0")
@@ -39,6 +42,14 @@ GRACE = 15
 # segment is noticed only through later ones, so at 1 s a loss stalled the stream for 0.7 s.
 SETTLE_FRAMES = 2 * FPS
 KEEPALIVE = 0.2
+# Red, green and blue gain. The Surface panel shows a warmer white than the PC monitor;
+# these values come from a photo of one white page across both screens.
+WHITE = (0.922, 0.958, 1.0)
+WHITE_SHADER = f"""#version 100
+precision mediump float;
+varying vec2 v_texcoord;
+uniform sampler2D tex;
+void main() {{ gl_FragColor = vec4(texture2D(tex, v_texcoord).rgb * vec3{WHITE}, 1.0); }}"""
 
 
 def log(text):
@@ -216,9 +227,13 @@ class VirtualDisplay:
         self.pipeline = Gst.parse_launch(
             f"pipewiresrc path={node} use-bufferpool=false do-timestamp=true "
             f"! video/x-raw,width={WIDTH},height={HEIGHT} "
-            "! videoconvert ! video/x-raw,format=NV12 "
+            "! glupload ! glcolorconvert ! glshader name=white ! glcolorconvert "
+            # The Surface overlay always decodes BT.601, whatever the stream declares.
+            "! video/x-raw(memory:GLMemory),format=NV12,colorimetry=bt601 "
+            "! gldownload ! video/x-raw,format=NV12 "
             "! appsink name=latest max-buffers=1 drop=true enable-last-sample=true "
             "emit-signals=true sync=false wait-on-eos=false")
+        self.pipeline.get_by_name("white").set_property("fragment", WHITE_SHADER)
         self.pipeline.use_clock(Gst.SystemClock.obtain())
         gst_bus = self.pipeline.get_bus()
         gst_bus.add_signal_watch()

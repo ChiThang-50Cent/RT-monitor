@@ -11,8 +11,8 @@ which owns display power and presentation and has no desktop. It can also run
 in Nura's XFCE session; XFCE lock and screensaver edge cases there are not
 handled.
 
-The running path is PipeWire → NVIDIA NVENC → SSH/LAN → Tegra VDE →
-DMA-BUF/Xv passthrough. Python controls framing and lifecycle; it does not
+The running path is PipeWire → GPU color conversion → NVIDIA NVENC → SSH/LAN →
+Tegra VDE → DMA-BUF/Xv passthrough. Python controls framing and lifecycle; it does not
 encode video or copy decoded Surface pixels.
 
 - Captured and encoded pixels are native 1366x768; encoder caps are 30/1. The
@@ -90,11 +90,26 @@ RGB unpremultiplication, so translucent shadows are not reproduced. Cursor
 updates can lead delayed video hover and drag feedback. This path does not
 remove video latency or prove an input-to-photon bound.
 
+### Color
+
+The sender corrects color on the GPU before it encodes:
+
+- The stream uses the BT.601 matrix, because the Tegra overlay always decodes
+  BT.601 and ignores the matrix that the stream declares. Do not set
+  `XV_ITURBT_709` in the receiver instead: the driver resets the matrix when
+  playback stops but keeps the attribute, so the next connection cannot set it.
+- `WHITE` in `display_sender.py` holds the red, green, and blue gain that brings
+  the white of the Surface panel closer to the PC monitor. The values are an
+  estimate from one photo of the developer's Surface and monitor. For a cooler
+  white, lower red. For no correction, use `(1.0, 1.0, 1.0)`. The correction
+  lowers the brightness of white by about 9%. Restart `surface-display.service`
+  after a change.
+
 Build the host helper with a C compiler, `pkg-config`, and the PipeWire and SPA
 development headers. Its runtime path is `~/.local/libexec/surface-cursor-capture`.
 
 Requirements: GNOME/Mutter ScreenCast `RecordVirtual`, PipeWire, system Python
-with PyGObject/Gio/GStreamer, `pipewiresrc`, `videoconvert`,
+with PyGObject/Gio/GStreamer, `pipewiresrc`, `glupload`, `glshader`,
 `appsrc`/`appsink`, and working NVIDIA `nvh264enc` on the PC. On the Surface:
 PyGObject/GStreamer, `h264parse`, `v4l2slh264dec`, GstVideoMeta/DMA-BUF support,
 libX11, libXv, libdrm, libX11-xcb, libxcb-dri2, and the Tegra Xorg driver's

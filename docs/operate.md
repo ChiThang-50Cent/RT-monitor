@@ -131,6 +131,10 @@ Restart reloads the boot configuration. Stop terminates and reaps both clients, 
 
 Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA association, a DHCP lease, and strict-key SSH with USB Ethernet unplugged. Not tested there: recovery after the access point disappears, and repeated service restarts. The current build has an older Wi-Fi firmware package; with it, association, a DHCP lease, and strict-key SSH over Wi-Fi also work (December 2026).
 
+## Adjust the colors
+
+The PC corrects the colors before it encodes the picture. If white looks too yellow or too blue next to your PC monitor, change `WHITE` as described in [Color](../surface-gud/README.md#color).
+
 ## Read the idle screen
 
 When no PC is connected, the appliance shows **Surface RT display** and one status line:
