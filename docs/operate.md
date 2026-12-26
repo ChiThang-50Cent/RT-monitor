@@ -12,7 +12,7 @@ Most tasks go through one command:
 | `./surface rollback` | Goes back to the other stored release and restarts the Surface |
 | `./surface rescue` | Chooses another release for a Surface that no longer starts |
 | `./surface ssh` | Opens a command line on the Surface, or runs one command there |
-| `./surface setup` | Pairs this PC with the Surface; safe to repeat |
+| `./surface setup` | Pairs this PC with the Surface and adds its Wi-Fi; safe to repeat |
 
 ## Power on the Surface
 
@@ -55,27 +55,32 @@ The check verifies that stale state is cleared, `10.42.0.2/24` and the default r
 
 A loose contact can make the adapter disconnect and reappear several times in a row. After that, the Surface's USB controller can stop detecting the adapter at all, and replugging the cable or the adapter does not help. On the idle screen, tap **Reset USB adapter** twice. In the observed case the adapter reappeared within 2 seconds and the stream resumed within 5 seconds. If it does not recover, use **Restart Surface**.
 
-## Connect over built-in Wi-Fi
+## Use the display over Wi-Fi
 
-Every current build contains the Wi-Fi service. To use it, [provision its configuration](install.md#provision-optional-wi-fi-debugging) on the boot partition. The WPA-PSK helper does not retrieve saved host passwords. Missing credentials leave Wi-Fi disabled.
+Every current build contains the Wi-Fi service. To use it, [put its configuration](install.md#set-up-wi-fi) on the boot partition. The WPA-PSK helper does not retrieve saved host passwords. Missing credentials leave Wi-Fi disabled.
 
-1. Find the DHCP lease for `surface-rt` in the AP or router lease table. If the hostname is absent, identify the device by its WLAN MAC address through a root console. Do not assume a fixed address or trust an SSH key discovered by scanning.
-2. Set `WIFI_IP` to that lease and connect:
-
-	```sh
-	ssh -F device/ssh_config -o HostName="$WIFI_IP" surface
-	```
-
-	This checks the same pinned host key as over Ethernet. Do not run `ssh-keyscan`, disable host checks, or add an unchecked key.
-
-3. Inspect the addresses and connected routes:
+1. Connect the PC to the same local network as the Surface.
+2. With the ethernet cable connected, run:
 
 	```sh
-	ip -4 addr show dev mlan0
-	ip -4 route
+	./surface setup
 	```
 
-	The offered AP subnet must not overlap `10.42.0.0/24`. Change the AP subnet before use if it overlaps. The service delegates DHCP to the stock Alpine hook with `NO_GATEWAY` and `NO_DNS` for `mlan0`. Wi-Fi must not add a default route or change `/etc/resolv.conf`. Leave the display sender pointed at `10.42.0.2`.
+	Without the cable, read the Wi-Fi address from the idle screen and give it to a PC that is already paired:
+
+	```sh
+	./surface setup --wifi ADDRESS
+	```
+
+	The output says `Wi-Fi: done`. If Wi-Fi cannot be set up, it gives the reason.
+
+From then on, every new connection tries the cable first and uses Wi-Fi when the cable does not answer. This includes the display and all `./surface` commands. The display does not move back to the cable while its Wi-Fi connection works. To move it back, run `systemctl --user restart surface-display.service`.
+
+Setup stores the Surface's IPv6 link-local address in `device/ssh_config`, so a new DHCP address does not matter. Repeat step 2 when the PC uses another network interface, and once after you replace Nura with the appliance, because the two can have different addresses. Setup needs OpenSSH 9.4 or newer on the PC. Wi-Fi checks the same pinned host key as the cable. Do not run `ssh-keyscan`, disable host checks, or add an unchecked key.
+
+The Wi-Fi subnet must not overlap `10.42.0.0/24`. The service delegates DHCP to the stock Alpine hook with `NO_GATEWAY` and `NO_DNS` for `mlan0`. Wi-Fi must not add a default route or change `/etc/resolv.conf`.
+
+Wi-Fi is less steady than the cable. On the developer's network, a synthetic load of 30 frames per second at 9.6 Mbit/s ran for 15 minutes without a stall after its first half second. One earlier 5-minute run had delays of up to 10.9 seconds, with an unknown cause. The sender reconnects by itself after 10 seconds without a confirmed frame. `./surface update` over Wi-Fi has not been tested.
 
 The `surface-wifi` OpenRC service starts independently of Ethernet, SSH, and Xorg. One background worker owns foreground supplicant and DHCP children. It waits for `mlan0`, retries failed sessions after five seconds, and lets the supplicant reconnect after AP loss. It does not configure Wi-Fi through `ifup` or the global `networking` service.
 
@@ -97,7 +102,7 @@ When no PC is connected, the appliance shows **Surface RT display** and one stat
 
 | Status line | Meaning |
 | --- | --- |
-| `No network adapter. Plug the USB ethernet adapter into the Surface.` | The Surface has no `eth0`. |
+| `No network adapter. Plug the USB ethernet adapter into the Surface.` | The Surface has no `eth0`. The display can still start over Wi-Fi. |
 | `No network link. Connect the ethernet cable to the PC.` | The adapter is present but has no link. |
 | `Waiting for the PC (10.42.0.1) to connect.` | The link is up and the sender has not connected yet. |
 

@@ -229,9 +229,9 @@ journalctl --user -u surface-display.service -f
 
 `./surface status` shows what the Surface runs. Daily use, updates, and recovery are in [Use and maintain RT-monitor](operate.md).
 
-## Provision optional Wi-Fi debugging
+## Set up Wi-Fi
 
-Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wider prefixes. Wi-Fi does not install a gateway or change DNS. The display sender continues to use USB Ethernet at `10.42.0.2`. A captive portal, enterprise authentication, or WPA3-only setup needs an operator-managed standard supplicant configuration and is not supported by the WPA-PSK helper.
+Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wider prefixes. Wi-Fi does not install a gateway or change DNS. The PC must be in the same local network, over Wi-Fi or by cable to the router. A captive portal, enterprise authentication, or WPA3-only setup needs an operator-managed standard supplicant configuration and is not supported by the WPA-PSK helper.
 
 1. Create a configuration outside the checkout. The hidden prompt accepts an ASCII passphrase or a 64-digit hexadecimal PSK:
 
@@ -253,6 +253,6 @@ Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wi
 
 	The build scripts and installers do not perform this step. FAT does not enforce per-file modes or encrypt secrets. The initramfs mounts the boot volume root-only with `fmask=0177,dmask=0077`, and the service copies the config into root-only `/run/surface-wifi` with mode `0600`.
 
-3. Install the image as described above, then follow [Connect over built-in Wi-Fi](operate.md#connect-over-built-in-wi-fi). Without a configuration, Wi-Fi stays disabled. An absent device, unavailable AP, or bad credentials cannot delay SSH or the display runlevel.
+3. Install the image as described above and start it. Then [use the display over Wi-Fi](operate.md#use-the-display-over-wi-fi). Without a configuration, Wi-Fi stays disabled. An absent device, unavailable AP, or bad credentials cannot delay SSH or the display runlevel.
 
 On the developer's Surface, Wi-Fi joined the network, got a DHCP lease, and accepted pinned SSH with USB Ethernet unplugged (October 2026). The current build, which has an older Wi-Fi firmware package, also joined and accepted pinned SSH over Wi-Fi (December 2026). Recovery after the access point disappears has not been tested.

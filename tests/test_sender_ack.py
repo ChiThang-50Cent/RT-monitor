@@ -40,7 +40,7 @@ class SenderAckTests(unittest.TestCase):
     def test_address_to_probe_comes_from_the_ssh_config(self):
         with tempfile.TemporaryDirectory() as directory:
             stub = Path(directory) / 'ssh'
-            stub.write_text('#!/bin/sh\n[ "$*" = "-F config -G surface" ] || exit 1\n'
+            stub.write_text('#!/bin/sh\n[ "$*" = "-T -F config -G surface" ] || exit 1\n'
                             'printf "user user\\nhostname 192.0.2.7\\nhostkeyalias surface\\n"\n')
             stub.chmod(0o755)
             with mock.patch.dict(os.environ, PATH=f'{directory}:{os.environ["PATH"]}'):

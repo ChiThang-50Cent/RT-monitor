@@ -55,7 +55,7 @@ def receiver_command(config):
 
 
 def surface_address(config):
-    resolved = subprocess.run(["ssh", "-F", str(config), "-G", "surface"],
+    resolved = subprocess.run(["ssh", "-T", "-F", str(config), "-G", "surface"],
                               check=True, stdout=subprocess.PIPE, text=True).stdout
     return re.search(r"^hostname (\S+)$", resolved, re.MULTILINE)[1]
 
@@ -573,7 +573,6 @@ def main():
     if not args.ssh_config.is_file():
         parser.error(f"{args.ssh_config} missing; run ./surface setup")
     ssh = receiver_command(args.ssh_config)
-    host = surface_address(args.ssh_config)
     Gst.init(None)
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     loop = GLib.MainLoop()
@@ -605,6 +604,8 @@ def main():
             return True
 
     def reachable():
+        # The SSH config picks the cable or Wi-Fi, and the answer changes while the sender runs.
+        host = surface_address(args.ssh_config)
         try:
             socket.create_connection((host, 22), timeout=1).close()
         except OSError:

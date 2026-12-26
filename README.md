@@ -14,7 +14,7 @@ flowchart LR
 	subgraph PC
 		M[Mutter virtual monitor] --> P[PipeWire capture] --> N[NVENC H.264] --> S[display_sender.py]
 	end
-	S -- SSH over USB ethernet, 10.42.0.1 to 10.42.0.2 --> R
+	S -- SSH over USB ethernet, or over Wi-Fi --> R
 	subgraph Surface RT appliance
 		R[display_receiver.py] --> V[Tegra VDE decoder] --> X[Xv overlay, every 2nd vblank]
 	end
@@ -40,8 +40,8 @@ The current sender captures cursor metadata separately and sends it over a secon
 
 - Each cold start needs the PC: you load U-Boot over the A-to-A cable, then the Surface boots from its internal storage. The developer's own device starts with the Power button alone, in about 33 seconds, through an [internal EFI boot chain](docs/internal-efi.md). The same should be possible on other devices, but the tools for it are not finished; see [what is missing](docs/internal-efi.md#what-another-surface-still-needs).
 - The Surface has one USB port, so the A-to-A cable and the ethernet adapter take turns.
-- Speakers, microphone, and cameras do not work on the appliance. Touch input is not forwarded to the PC. The idle screen uses touch only for its own network diagnostics and recovery buttons; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Built-in Wi-Fi is available as an optional image configuration for [LAN-local SSH debugging](docs/install.md#provision-optional-wi-fi-debugging).
-- The PC and the Surface use the fixed private addresses `10.42.0.1` and `10.42.0.2`, and the Surface user is `user` with UID 10000. `./surface setup` stores the keys and settings of your Surface in `device/`, which Git ignores.
+- Speakers, microphone, and cameras do not work on the appliance. Touch input is not forwarded to the PC. The idle screen uses touch only for its own network diagnostics and recovery buttons; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Wi-Fi is optional: the display uses it when the ethernet cable does not answer; see [Set up Wi-Fi](docs/install.md#set-up-wi-fi).
+- On the ethernet cable, the PC and the Surface use the fixed private addresses `10.42.0.1` and `10.42.0.2`, and the Surface user is `user` with UID 10000. `./surface setup` stores the keys and settings of your Surface in `device/`, which Git ignores.
 
 ## Repository layout
 

@@ -6,6 +6,9 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -17,6 +20,24 @@ OLD, NEW = 'aaaaaaaaaaaa', 'bbbbbbbbbbbb'
 UUID = '1234-ABCD'
 SHIFT = {'zImage': 'zImage-efi'}
 DTB = 'tegra30-microsoft-surface-rt-efi.dtb'
+CABLE, WIFI, LINK_LOCAL = '10.42.0.2', '192.168.1.165', 'fe80::ff:fe00:5%wlan0'
+MLAN0 = (r'''2: mlan0    inet 192.168.1.165/24 brd 192.168.1.255 scope global mlan0\       valid_lft forever preferred_lft forever
+2: mlan0    inet6 2405:4802::ff:fe00:5/64 scope global dynamic flags 100 \       valid_lft 86sec preferred_lft 86sec
+2: mlan0    inet6 fe80::ff:fe00:5/64 scope link \       valid_lft forever preferred_lft forever
+''')
+ROUTE = f'{WIFI} dev wlan0 src 192.168.1.157 uid 1000 \n    cache \n'
+# What setup wrote before it knew Wi-Fi.
+OLD_CONFIG = '''Host surface
+	HostName 10.42.0.2
+	User user
+	IdentityFile "{device}/id_ed25519"
+	IdentitiesOnly yes
+	UserKnownHostsFile "{device}/known_hosts"
+	HostKeyAlias surface
+	StrictHostKeyChecking yes
+	BatchMode yes
+	ConnectTimeout 5
+'''
 
 # Plays every external program that ./surface starts. Its state is $FAKE/state.json.
 STUB = r'''#!{python}
@@ -35,6 +56,9 @@ def finish(out='', err='', code=0):
     sys.exit(code)
 
 
+if name == 'ip' and 'get' in args:
+    assert args == ['-4', 'route', 'get', '192.168.1.165'], args
+    finish(state['route'], code=0 if state['route'] else 2)
 if name == 'ip':
     finish('2: lan0 inet 10.42.0.1/24 scope global lan0\n' if 'address' in args and state['network']
            else 'default via 192.168.1.1 dev %s\n' % state['internet'] if 'route' in args else '')
@@ -47,7 +71,7 @@ if name == 'nmcli':
         state['network'] = True
     finish()
 if name == 'ssh-keyscan':
-    finish('10.42.0.2 ssh-ed25519 %s\n' % state['host_key'])
+    finish('' if '10.42.0.2' not in state['answers'] else '10.42.0.2 ssh-ed25519 %s\n' % state['host_key'])
 if name == 'ssh-keygen':
     if '-lf' in args:
         finish('256 SHA256:fingerprint surface (ED25519)\n')
@@ -63,7 +87,16 @@ if name == 'journalctl':
 
 assert name == 'ssh' and args[0] == '-F' and args[-2] == 'surface', args
 command = args[-1]
-if state['host_key'] not in (pathlib.Path(args[1]).parent / 'known_hosts').read_text():
+# Like the real config: -o wins, then the cable when it answers, then the last HostName.
+chosen = [arg.removeprefix('HostName=') for arg in args if arg.startswith('HostName=')]
+stored = re.findall(r'HostName (\S+)', pathlib.Path(args[1]).read_text())
+target = (chosen or (['10.42.0.2'] if '10.42.0.2' in state['answers'] else stored[-1:]) or ['surface'])[0]
+if '%' in target.replace('%%', ''):
+    finish(err='vdollar_percent_expand: unknown key\n', code=255)
+target = target.replace('%%', '%')
+if target not in state['answers']:
+    finish(err='connect to host %s port 22: No route to host\n' % target, code=255)
+if state['host_keys'].get(target, state['host_key']) not in (pathlib.Path(args[1]).parent / 'known_hosts').read_text():
     finish(err='Host key verification failed.\n', code=255)
 if not state['login']:
     finish(err='user@10.42.0.2: Permission denied (publickey,password).\n', code=255)
@@ -88,6 +121,10 @@ if command == 'doas -n /usr/sbin/surface-update restart || doas -n /sbin/powerof
     state['boot_id'] += '+'
     state['down'] = state['dies']
     finish(err='Connection closed\n', code=255)
+if command.startswith('ip -o addr show dev mlan0'):
+    if state['wifi'] is None:
+        finish(err="ip: can't find device 'mlan0'\n", code=0 if command.endswith('|| true') else 1)
+    finish(state['wifi'])
 if '/random/boot_id' in command:
     finish('%s\nquiet appliance.release=%s\n' % (state['boot_id'], state['running']))
 if 'appliance.boot_uuid' in command:
@@ -119,7 +156,8 @@ class CliTestCase(unittest.TestCase):
             (binaries / name).chmod(0o755)
         self.set(running=OLD, selected=OLD, releases=[OLD], free=10**8, boot_id='boot', updater=True, uuid=UUID,
                  login=True, down=False, dies=False, corrupt=False, boots=None, host_key='HOSTKEY',
-                 network=True, ports=['lan0'], internet='wlan0')
+                 network=True, ports=['lan0'], internet='wlan0',
+                 answers=[CABLE, WIFI, LINK_LOCAL], host_keys={}, wifi=MLAN0, route=ROUTE)
         self.cli = load_cli()
         for patch in (mock.patch.dict(os.environ, FAKE=str(self.dir), HOME=str(self.dir),
                                       PATH=f'{binaries}:{os.environ["PATH"]}'),
@@ -410,7 +448,7 @@ class SetupTests(CliTestCase):
         (self.dir / 'calls').unlink()
         code, out, _ = self.run_cli('setup')
         self.assertEqual(code, 0)
-        self.assertEqual(out.count('already in place'), 4)
+        self.assertEqual(out.count('already in place'), 5)
         self.assertEqual(self.settings(), before)
         for program in ('nmcli', 'ssh-keyscan', 'ssh-keygen', 'ssh-copy-id'):
             self.assertEqual(self.calls(program), [])
@@ -447,6 +485,111 @@ class SetupTests(CliTestCase):
         self.set(ports=['lan0', 'lan1'])
         self.assertEqual(self.run_cli('setup', '--interface', 'lan1', answer='y')[0], 0)
         self.assertTrue(any('lan1' in call for call in self.calls('nmcli')))
+
+
+class WifiTests(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.config = self.device / 'ssh_config'
+        self.config.write_text(OLD_CONFIG.format(device=self.device))
+        (self.device / 'id_ed25519').write_text('private')
+
+    def unplug(self):
+        self.set(network=False, answers=[WIFI, LINK_LOCAL])
+
+    def test_after_setup_the_surface_answers_without_the_cable(self):
+        code, out, err = self.run_cli('setup')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('Wi-Fi: done', out)
+        # A new DHCP address does not matter.
+        self.set(network=False, answers=[LINK_LOCAL])
+        self.assertEqual(self.run_cli('status')[0], 0)
+
+    def test_wifi_can_be_added_without_the_cable(self):
+        self.unplug()
+        self.assertEqual(self.run_cli('status')[0], 1)
+        code, out, err = self.run_cli('setup', '--wifi', WIFI)
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('Wi-Fi: done', out)
+        self.assertEqual(self.run_cli('status')[0], 0)
+        self.assertEqual(self.calls('nmcli') + self.calls('ssh-keyscan'), [])
+        before = self.config.read_bytes()
+        code, out, _ = self.run_cli('setup', '--wifi', WIFI)
+        self.assertEqual((code, out), (0, 'Wi-Fi: already in place\n'))
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_wifi_that_does_not_work_is_an_error_and_is_not_stored(self):
+        before = self.config.read_bytes()
+        for changes, reason in (
+                ({'answers': [LINK_LOCAL]}, 'Cannot reach the Surface'),
+                ({'wifi': None}, 'no Wi-Fi connection'),
+                ({'wifi': MLAN0.replace('fe80::', 'fe80::$(reboot)')}, 'no Wi-Fi connection'),
+                ({'route': f'{WIFI} via 10.0.0.1 dev wlan0 src 10.0.0.7 uid 1000 \n'}, 'not in the same network'),
+                ({'route': ''}, 'not in the same network'),
+                ({'answers': [WIFI]}, 'isolation'),
+                ({'host_keys': {WIFI: 'OTHER'}}, 'host key is different'),
+                ({'host_keys': {LINK_LOCAL: 'OTHER'}}, 'host key is different')):
+            with self.subTest(changes=changes):
+                self.unplug()
+                self.set(**{'wifi': MLAN0, 'route': ROUTE, 'host_keys': {}} | changes)
+                code, _, err = self.run_cli('setup', '--wifi', WIFI)
+                self.assertEqual(code, 1)
+                self.assertIn(reason, err)
+                self.assertEqual(self.config.read_bytes(), before)
+
+    def test_wifi_needs_a_paired_pc(self):
+        (self.device / 'known_hosts').unlink()
+        self.unplug()
+        code, _, err = self.run_cli('setup', '--wifi', WIFI)
+        self.assertEqual(code, 1)
+        self.assertIn('does not know your Surface yet', err)
+        self.assertEqual(self.calls('ssh') + self.calls('ssh-keyscan'), [])
+
+    def test_setup_over_the_cable_works_without_wifi_and_keeps_an_earlier_one(self):
+        self.set(wifi=None)
+        code, out, err = self.run_cli('setup')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('Wi-Fi: not set up. The Surface has no Wi-Fi connection.', out)
+        self.set(wifi=MLAN0)
+        self.assertEqual(self.run_cli('setup')[0], 0)
+        before = self.config.read_bytes()
+        self.set(wifi=None)
+        self.assertEqual(self.run_cli('setup')[0], 0)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.unplug()
+        self.assertEqual(self.run_cli('status')[0], 0)
+
+    def test_repeat_without_the_cable_leaves_the_network_settings_alone(self):
+        self.assertEqual(self.run_cli('setup')[0], 0)
+        before = self.config.read_bytes()
+        self.unplug()
+        code, out, err = self.run_cli('setup')
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(out.count('already in place'), 5)
+        self.assertEqual(self.calls('nmcli'), [])
+        self.assertEqual(self.config.read_bytes(), before)
+
+
+SSH, IP = shutil.which('ssh'), shutil.which('ip')
+ON_CABLE = IP and re.search(r' 10\.42\.0\.', subprocess.run([IP, '-4', '-o', 'address'],
+                                                         capture_output=True, text=True).stdout)
+
+
+@unittest.skipUnless(SSH and IP, 'ssh or ip not available')
+@unittest.skipIf(ON_CABLE, 'this machine is connected to 10.42.0.0/24')
+class RealSshTests(CliTestCase):
+    def test_a_pc_without_the_cable_gets_the_fallback(self):
+        for wifi, expected in ((None, CABLE), (MLAN0, LINK_LOCAL)):
+            with self.subTest(expected=expected):
+                self.set(wifi=wifi)
+                self.assertEqual(self.run_cli('setup')[0], 0)
+                result = subprocess.run([SSH, '-T', '-F', str(self.device / 'ssh_config'), '-G', 'surface'],
+                                        capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stderr), (0, ''))
+                options = result.stdout.splitlines()
+                self.assertIn(f'hostname {expected}', options)
+                self.assertIn('hostkeyalias surface', options)
+                self.assertIn('stricthostkeychecking true', options)
 
 
 if __name__ == '__main__':
