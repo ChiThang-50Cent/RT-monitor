@@ -131,6 +131,26 @@ Restart reloads the boot configuration. Stop terminates and reaps both clients, 
 
 Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA association, a DHCP lease, and strict-key SSH with USB Ethernet unplugged. Not tested there: recovery after the access point disappears, and repeated service restarts. The current build has an older Wi-Fi firmware package; with it, association, a DHCP lease, and strict-key SSH over Wi-Fi also work (December 2026).
 
+## Play sound on the Surface
+
+The speakers need a release that contains `wm8962-sysclk/wm8962-sysclk.patch`. The published `v0.2.0-alpha.1` does not contain it: sound plays there without an error, and the speakers stay silent. [Install your own build](#update-the-appliance) until a newer release is published.
+
+1. Install the PC service once:
+
+	```sh
+	/usr/bin/python3 surface-gud/surface_audio.py install-host-service
+	```
+
+2. In GNOME Settings, open **Sound** and choose **Surface RT Speakers**.
+
+The output exists only while the Surface answers. After a lost connection, it comes back within about 10 seconds. A player can pause when that happens. About 70% is a normal volume. If you move the checkout, run the command again.
+
+If you hear nothing, read the log:
+
+```sh
+journalctl --user -u surface-audio-sender.service -f
+```
+
 ## Adjust the colors
 
 The PC corrects the colors before it encodes the picture. If white looks too yellow or too blue next to your PC monitor, change `WHITE` as described in [Color](../surface-gud/README.md#color).
@@ -238,7 +258,7 @@ This works on a Surface that starts with the Power button alone and already runs
 	./surface update
 	```
 
-	To install your own build instead, run `appliance/build.sh` and then `./surface update <id>` with the ID that it prints.
+	To install your own build instead, run `appliance/build.sh` and then `./surface update <id>` with the ID that it prints. From then on, always give an ID: without one, the command installs the newest published release, even if your build is newer.
 
 The Surface shows the progress instead of the PC's picture, then shuts down and starts again by itself. If you turned its screen off with **Power**, the screen stays off during the update. On the developer's Surface, this restart took 80 seconds. The command waits up to 10 minutes and confirms that the new release runs.
 

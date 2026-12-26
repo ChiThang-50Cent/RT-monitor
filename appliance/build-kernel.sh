@@ -11,7 +11,8 @@ K=$HOME/.cache/surface-kbuild
 B=$REPO/build-deps/root
 TARBALL=$K/linux-grate.tar.gz
 TARBALL_SHA512=fa6a723db93d0c4c799ca8fb69a37ce13cc98a80ff688bc45dea7bd6d36df05b8f0deaa15a416e271a4ea0c5bb2097e63fc2d0a02903f11e6c404fbec82718a2
-PATCHES=("$REPO/tegra-vde-cache-sync/tegra-vde-cache-sync.patch" "$REPO/tps65910-shutdown/tps65910-shutdown.patch")
+PATCHES=("$REPO/tegra-vde-cache-sync/tegra-vde-cache-sync.patch" "$REPO/tps65910-shutdown/tps65910-shutdown.patch"
+         "$REPO/wm8962-sysclk/wm8962-sysclk.patch")
 CONFIG=$REPO/surface-kernel.config
 
 export M4=$B/usr/bin/m4 BISON_PKGDATADIR=$B/usr/share/bison

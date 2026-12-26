@@ -40,7 +40,7 @@ The current sender captures cursor metadata separately and sends it over a secon
 
 - Each cold start needs the PC: you load U-Boot over the A-to-A cable, then the Surface boots from its internal storage. The developer's own device starts with the Power button alone, in about 33 seconds, through an [internal EFI boot chain](docs/internal-efi.md). The same should be possible on other devices, but the tools for it are not finished; see [what is missing](docs/internal-efi.md#what-another-surface-still-needs).
 - The Surface has one USB port, so the A-to-A cable and the ethernet adapter take turns.
-- Speakers, microphone, and cameras do not work on the appliance. Touch input is not forwarded to the PC. The idle screen uses touch only for its own buttons, which choose a Wi-Fi network, pair a PC, and recover the connection; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Wi-Fi is optional: the display uses it when the ethernet cable does not answer; see [Set up Wi-Fi](docs/install.md#set-up-wi-fi). Once the Surface is in a Wi-Fi network, you can also [connect a new PC without a cable](docs/operate.md#connect-a-new-pc-without-a-cable).
+- The microphone and the cameras do not work on the appliance. The speakers need a PC service and a release newer than `v0.2.0-alpha.1`; see [Play sound on the Surface](docs/operate.md#play-sound-on-the-surface). Touch input is not forwarded to the PC. The idle screen uses touch only for its own buttons, which choose a Wi-Fi network, pair a PC, and recover the connection; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Wi-Fi is optional: the display uses it when the ethernet cable does not answer; see [Set up Wi-Fi](docs/install.md#set-up-wi-fi). Once the Surface is in a Wi-Fi network, you can also [connect a new PC without a cable](docs/operate.md#connect-a-new-pc-without-a-cable).
 - On the ethernet cable, the PC and the Surface use the fixed private addresses `10.42.0.1` and `10.42.0.2`, and the Surface user is `user` with UID 10000. `./surface setup` stores the keys and settings of your Surface in `device/`, which Git ignores.
 
 ## Repository layout
@@ -48,12 +48,13 @@ The current sender captures cursor metadata separately and sends it over a secon
 | Path | Contents |
 | --- | --- |
 | `surface` | One command to set up, update, and repair the Surface from the PC |
-| `surface-gud/` | PC sender, Surface receiver, Xv presenter, the PC user service, and the audio tunnel |
+| `surface-gud/` | PC sender, Surface receiver, Xv presenter, the PC user service, and the speaker output |
 | `appliance/` | Build, install, boot-select, recovery, and verification scripts for the appliance OS |
 | `appliance/overlay/` | Files copied over the Alpine root filesystem |
 | `bootloader/` | Boot configuration table (BCT), U-Boot configuration, and the boot menu patch |
 | `tegra-vde-cache-sync/` | Kernel patch that skips a redundant cache sync in the Tegra video decoder |
 | `tps65910-shutdown/` | Kernel patch that stops the Surface from hanging when it shuts down or restarts |
+| `wm8962-sysclk/` | Kernel patch that keeps the clock of the audio codec on, without which the speakers are silent |
 | `lab/` | Latency, replay, and checksum tests |
 | `tests/` | Tests that run on the PC without a Surface |
 | `surface-kernel.config` | Kernel configuration, identical to the one Nura runs |
@@ -76,7 +77,7 @@ Copyright (C) 2026 Thang Nguyen Chi. RT-monitor is licensed under the [GNU Gener
 | File | License |
 | --- | --- |
 | `bootloader/u-boot-bootmenu.patch` | The license of the U-Boot file it changes |
-| `tegra-vde-cache-sync/tegra-vde-cache-sync.patch`, `tps65910-shutdown/tps65910-shutdown.patch`, `surface-kernel.config` | The Linux kernel's license, GPL-2.0 |
+| `tegra-vde-cache-sync/tegra-vde-cache-sync.patch`, `tps65910-shutdown/tps65910-shutdown.patch`, `wm8962-sysclk/wm8962-sysclk.patch`, `surface-kernel.config` | The Linux kernel's license, GPL-2.0 |
 | `bootloader/surface-rt.bct` | Boot configuration data captured from the device. Not this project's work, and no license is granted for it. |
 
 The build scripts download other software, such as Alpine packages and Wi-Fi firmware, under its own licenses. The files attached to a release contain such software too; the release notes say where its source is.

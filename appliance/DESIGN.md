@@ -16,11 +16,12 @@ State on 2026-12-24, before network updates:
 | Userspace source | Alpine 3.24 armv7 binary APKs, version-locked in `packages.lock` and checked by sha256 and signature. | A stable release only replaces a package with a patched build, so `lock.sh --refresh` keeps working after a pinned file leaves the mirror. Alpine edge moved to Xorg 26 and dropped 114 of the 249 files pinned in October. The frozen base `6258b2a5368a` and its extensions keep the edge pins in `packages-6258b2a5368a.lock`; that set, with GStreamer 1.28.7, is the one proven on hardware. |
 | Init | OpenRC + eudev, Alpine's default | The packages are built for it. No logind, no session manager. The receiver needs neither. |
 | Rootfs | A full `rootfs.squashfs`, or one checked `extension.squashfs` above frozen base `6258b2a5368a`, with a tmpfs writable layer | A full release needs nothing else on the boot partition, so it is the way forward. The extension is small, but its base and Alpine edge packages cannot be rebuilt. All lower layers are read-only. No recursive release inheritance or p2 writes. |
-| Kernel | Pinned tarball `bfffc6d` plus the patch. Config identical to the running kernel. VDE stays `=m`, enabled with `tegra_vde.skip_capture_cache_sync=1` on the cmdline. | The smallest delta from the proven kernel. In-tree modules are signed by the same build, so there is no taint. |
+| Kernel | Pinned tarball `bfffc6d` plus the patches in `build-kernel.sh`. Config identical to the running kernel. VDE stays `=m`, enabled with `tegra_vde.skip_capture_cache_sync=1` on the cmdline. | The smallest delta from the proven kernel. In-tree modules are signed by the same build, so there is no taint. |
 | Identity | The user-run installer copies the ed25519 SSH host key and `authorized_keys` of Nura once into `p1:/appliance/identity/`. Pairing on the screen adds the key of another PC. | The pinned host key keeps working. The appliance never generates keys, and no release contains one. See [Setup on the screen](#setup-on-the-screen). |
 | Kernel signature | `build.sh` signs each release's `zImage-efi` with a new key that is then thrown away. The release ID does not cover the signature. | The BootShim loads a kernel itself only after the firmware refuses it as a security violation. An unsigned kernel fails as an invalid file instead. The key needs no trust. |
 | Boot selection | RAM U-Boot uses the extlinux `DEFAULT`; internal EFI uses its generated `startup.nsh` and namespaced payloads | `surface-boot-select` does not change EFI startup. PC UMS backup and restore cover overwritten EFI files separately. |
 | Updates | The PC sends a release to `surface-update` over SSH. The Surface keeps the running release and the new one. | See [Network updates](#network-updates). |
+| Sound | The PC streams PCM over SSH to `surface_audio_receiver.py`, which it sends along at each connection and which writes to ALSA. The kernel needs `wm8962-sysclk.patch`. | No sound server and no new package in the root filesystem. The sender and the receiver cannot differ in version. |
 | Power policy | `surface-idle` owns button gestures, manual backlight intent, confirmation, and appliance DPMS | Short release toggles illumination. A 3-second hold requests a visible 30-second countdown. A fresh Power press cancels. |
 | Presentation ownership | Appliance receivers acquire a private local lease before constructing their Xv presenter | Confirmation revokes the lease, waits for cleanup, and excludes the hardware overlay before starting its countdown. Cancellation uses the sender's existing reconnect path. Visible ACKs remain tied to real presentation. |
 
@@ -29,7 +30,7 @@ State on 2026-12-24, before network updates:
 ```text
 PC: appliance/
   build.sh               one entry point: kernel → rootfs → initramfs → release
-  build-kernel.sh        pinned tarball + patch → out/kernel/{zImage,dtb,kernel.release,config,modules/}
+  build-kernel.sh        pinned tarball + patches → out/kernel/{zImage,dtb,kernel.release,config,modules/}
   build-rootfs.sh        Docker alpine:3.24, apk --arch armv7 --root, proot+qemu-arm for scripts → out/rootfs.squashfs
   build-initramfs.sh     busybox-static + storage modules + init → out/initramfs
   build-internal-efi.py  full release (or overlay + frozen base) + proven EFI chain → EFI bundle

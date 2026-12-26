@@ -217,38 +217,31 @@ qualification is not claimed for Nura.
 
 ## Surface speakers
 
-This path was built for Nura and does not produce sound yet. The appliance OS
-does not include it.
-
-`surface_audio.py` exposes the PC sink `surface_rt_speakers`, described as
-**Surface RT Speakers**, without selecting it as the PC default. Choose it in
-GNOME Sound Settings or direct individual applications to that sink.
+`surface_audio.py` adds the PC sound output **Surface RT Speakers** (sink
+`surface_rt_speakers`) while the Surface answers. It does not become the default
+output. Choose it in GNOME Sound Settings.
 
 ```sh
-/usr/bin/python3 surface-gud/surface_audio.py status
-/usr/bin/python3 surface-gud/surface_audio.py test
 /usr/bin/python3 surface-gud/surface_audio.py install-host-service
 systemctl --user status surface-audio-sender.service
+paplay --device=surface_rt_speakers FILE.wav
 ```
 
-The remote user service `surface-audio-receiver.service` maintains a PulseAudio
-native listener on `10.42.0.2:24727`, authorizing the PC IP `10.42.0.1` without
-anonymous authentication. Port 24727 reuses the existing AusweisApp firewall
-exception on this image; this is not the standard PulseAudio port. Changing
-that rule or running another service on that interface/port requires revisiting
-this choice. No firewall rule was added for audio.
-This is unencrypted PulseAudio TCP on the dedicated LAN. The PC address is
-authorized without a cookie; normal PulseAudio cookie authentication is also
-available. The IP ACL is not an exclusive client-identity boundary.
+The sound goes over the pinned SSH connection as 48 kHz stereo s16le, about
+1.5 Mbit/s. During silence the PC sends nothing. The Surface needs no
+installation: the PC passes `surface_audio_receiver.py` to its Python at each
+connection. The receiver holds at most 160 ms of sound and drops newer sound
+when that is full, so its share of the delay cannot grow.
 
-The receiver initially enables the WM8962 internal speaker route, sets hardware
-boost to 0 dB and PulseAudio volume to 60%. Later user volume changes are
-preserved. Host and remote user services recover the tunnel after disconnection.
-The user reports no speaker sound. Local and network tone playback completed,
-but PCM `RUNNING` is not acoustic proof and the silence is not yet fixed.
-`surface_audio_diagnose.py` collects bounded, read-only ALSA, kernel and debugfs
-diagnostics. Root access is needed for the latter two on this image; collect
-them during playback before changing codec registers, clocks or power rails.
+Two faults make the speakers silent while playback completes without an error.
+The kernel driver turns off the clock of the WM8962 codec. The fix is
+`wm8962-sysclk/wm8962-sysclk.patch`, which the running release must contain. The
+codec also powers up with `Speaker Volume` at 0, which is mute. The receiver sets
+`Speaker Volume` to 127 (+6 dB) at each connection, so that about 70% on the PC
+is a normal level.
+
+`surface_audio_diagnose.py` collects read-only ALSA, kernel, and debugfs data.
+It needs `amixer`, which only Nura has.
 
 ## Integrated cameras
 

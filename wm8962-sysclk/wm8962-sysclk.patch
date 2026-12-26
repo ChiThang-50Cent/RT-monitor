@@ -1,0 +1,53 @@
+Subject: [PATCH] ASoC: wm8962: do not turn off SYSCLK that was already on
+
+wm8962_configure_bclk() turns SYSCLK on to read DSPCLK_DIV and turns it off
+again unless the bias level is SND_SOC_BIAS_ON. On the Surface RT the machine
+driver uses wm8962_mic_detect(), which forces SYSCLK on in standby. The first
+hw_params then clears SYSCLK_ENA. DAPM still counts the widget as on and never
+sets the bit again, so playback runs without an error and without sound.
+
+Based on the patch of Dennis Palmer <dodava@gmail.com>, which made the speakers
+of another Surface RT work: github.com/CoderDennis/nerves_system_surface_rt,
+linux/0013-ASoC-wm8962-Don-t-turn-off-SYSCLK-that-was-already-o.patch.
+
+--- a/sound/soc/codecs/wm8962.c
++++ b/sound/soc/codecs/wm8962.c
+@@ -2470,13 +2470,13 @@
+ 
+ static void wm8962_configure_bclk(struct snd_soc_component *component)
+ {
+-	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(component);
+ 	struct wm8962_priv *wm8962 = snd_soc_component_get_drvdata(component);
+ 	int best, min_diff, diff;
+ 	int dspclk, i;
+ 	int clocking2 = 0;
+ 	int clocking4 = 0;
+ 	int aif2 = 0;
++	bool sysclk_off;
+ 
+ 	if (!wm8962->sysclk_rate) {
+ 		dev_dbg(component->dev, "No SYSCLK configured\n");
+@@ -2508,9 +2508,12 @@
+ 
+ 	/* DSPCLK_DIV can be only generated correctly after enabling SYSCLK.
+ 	 * So we here provisionally enable it and then disable it afterward
+-	 * if current bias_level hasn't reached SND_SOC_BIAS_ON.
++	 * if it was off. The bias level does not tell: microphone detection
++	 * forces SYSCLK on in standby, and DAPM would not turn it on again.
+ 	 */
+-	if (snd_soc_dapm_get_bias_level(dapm) != SND_SOC_BIAS_ON)
++	sysclk_off = !(snd_soc_component_read(component, WM8962_CLOCKING2) &
++		       WM8962_SYSCLK_ENA);
++	if (sysclk_off)
+ 		snd_soc_component_update_bits(component, WM8962_CLOCKING2,
+ 				WM8962_SYSCLK_ENA_MASK, WM8962_SYSCLK_ENA);
+ 
+@@ -2524,7 +2527,7 @@
+ 	usleep_range(500, 1000);
+ 	dspclk = snd_soc_component_read(component, WM8962_CLOCKING1);
+ 
+-	if (snd_soc_dapm_get_bias_level(dapm) != SND_SOC_BIAS_ON)
++	if (sysclk_off)
+ 		snd_soc_component_update_bits(component, WM8962_CLOCKING2,
+ 				WM8962_SYSCLK_ENA_MASK, 0);
+ 

@@ -229,6 +229,8 @@ If no monitor appears, read the log:
 journalctl --user -u surface-display.service -f
 ```
 
+To use the speakers of the Surface as well, see [Play sound on the Surface](operate.md#play-sound-on-the-surface).
+
 `./surface status` shows what the Surface runs. Daily use, updates, and recovery are in [Use and maintain RT-monitor](operate.md).
 
 ## Set up Wi-Fi
