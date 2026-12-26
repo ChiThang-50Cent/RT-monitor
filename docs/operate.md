@@ -64,7 +64,7 @@ The Surface saves the network after it joined and received an address. If that f
 
 Anyone who can touch the lit idle screen can do this. The saved key is on the boot partition without encryption.
 
-On the developer's Surface, scanning works (December 2026). Joining a network from the screen has not been tried on hardware yet.
+On the developer's Surface, joining from the screen took about 8 seconds. After a failed join, the Surface was back in the earlier network after about 22 seconds (December 2026). Not tested yet: a move to a different network.
 
 ## Connect a new PC without a cable
 
@@ -88,7 +88,7 @@ systemctl --user disable --now surface-display.service
 
 The code proves to each side that it has the key of the other one, so another device in the network cannot take its place. It works once, and five wrong codes close the window. A paired PC has the same rights as the first one, including updates.
 
-On the developer's Surface, a fresh clone of the repository paired over Wi-Fi in 2 seconds, on the same PC (December 2026). Not tested yet: a second computer, and whether the pairing survives a restart of the Surface.
+On the developer's Surface, a fresh clone of the repository paired over Wi-Fi in 2 seconds, on the same PC, and the pairing survived a restart of the Surface (December 2026). Not tested yet: a second computer.
 
 ## Use the display over Wi-Fi
 
@@ -129,7 +129,7 @@ rc-service surface-wifi stop
 
 Restart reloads the boot configuration. Stop terminates and reaps both clients, removes runtime credentials, and clears only `mlan0`. With a missing or invalid source file, the Surface scans but joins nothing until you choose a network. Parser and DHCP output stays in root-only `/run/surface-wifi/diagnostics.log` and can contain sensitive information. Do not publish that log or dump the configuration. Kernel diagnostics may require the root console too.
 
-Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA association, a DHCP lease, and strict-key SSH with USB Ethernet unplugged. Not tested there: recovery after the access point disappears, wrong credentials, and repeated service restarts. The current build has an older Wi-Fi firmware package; with it, association, a DHCP lease, and strict-key SSH over Wi-Fi also work (December 2026).
+Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA association, a DHCP lease, and strict-key SSH with USB Ethernet unplugged. Not tested there: recovery after the access point disappears, and repeated service restarts. The current build has an older Wi-Fi firmware package; with it, association, a DHCP lease, and strict-key SSH over Wi-Fi also work (December 2026).
 
 ## Read the idle screen
 
