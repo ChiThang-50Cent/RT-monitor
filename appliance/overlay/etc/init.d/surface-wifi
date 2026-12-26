@@ -1,6 +1,6 @@
 #!/sbin/openrc-run
 
-description="Optional Surface Wi-Fi debugging"
+description="Surface Wi-Fi"
 supervisor="supervise-daemon"
 command="/usr/sbin/surface-wifi"
 pidfile="/run/surface-wifi.pid"

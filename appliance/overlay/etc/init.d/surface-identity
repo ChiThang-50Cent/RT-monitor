@@ -7,9 +7,22 @@ depend() {
     before sshd
 }
 
+# Print the file to read: FILE.new if it ends with the line that has the hash of the rest, else FILE.
+# surface-setup writes both, so that a power cut cannot lose the keys.
+saved() {
+    local sum
+    sum=$(sed '$d' "$1.new" 2>/dev/null | sha256sum)
+    if { sed '$d' "$1.new"; echo "# sha256 ${sum%% *}"; } 2>/dev/null | cmp -s - "$1.new" 2>/dev/null; then
+        echo "$1.new"
+    else
+        echo "$1"
+    fi
+}
+
 start() {
     local id_dir="/media/boot/appliance/identity"
     local count=0
+    local keys
 
     ebegin "Loading SSH host keys and authorized_keys from $id_dir"
 
@@ -39,9 +52,10 @@ start() {
         return 1
     fi
 
-    if [ -f "$id_dir/authorized_keys" ]; then
+    keys=$(saved "$id_dir/authorized_keys")
+    if [ -f "$keys" ]; then
         mkdir -p /home/user/.ssh
-        cp -f "$id_dir/authorized_keys" /home/user/.ssh/authorized_keys
+        cp -f "$keys" /home/user/.ssh/authorized_keys
         chmod 700 /home/user/.ssh
         chmod 600 /home/user/.ssh/authorized_keys
         chown -R 10000:10000 /home/user/.ssh

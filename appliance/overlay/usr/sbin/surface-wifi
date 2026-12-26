@@ -1,7 +1,10 @@
 #!/usr/bin/python3
+import contextlib
 import fcntl
+import hashlib
 import os
 from pathlib import Path
+import re
 import signal
 import stat
 import subprocess
@@ -10,25 +13,68 @@ import threading
 RUNTIME = Path('/run/surface-wifi')
 SOURCE = Path('/media/boot/appliance/identity/wpa_supplicant.conf')
 DEVICE = Path('/sys/class/net/mlan0')
+SUPPLICANT = '/sbin/wpa_supplicant'
+DHCP = '/sbin/udhcpc'
+SETUP_LOCK = Path('/run/surface-setup.lock')  # surface-setup holds it; it is not empty during a join.
+NO_NETWORK = b'ctrl_interface=DIR=/run/surface-wifi/control GROUP=0\nupdate_config=0\n'
+
+
+def read_file(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError(f'{path.name} is not a regular file')
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError(f'{path.name} is too large')
+    return data
+
+
+def unseal(data):
+    """Return the content without its last line "# sha256 HASH", and whether that line matches."""
+    start = data.removesuffix(b'\n').rfind(b'\n') + 1
+    seal = re.fullmatch(rb'# sha256 ([0-9a-f]{64})\n?', data[start:])
+    if seal is None:
+        return data, False
+    return data[:start], data.endswith(b'\n') and hashlib.sha256(data[:start]).hexdigest().encode() == seal[1]
+
+
+def read_saved(path):
+    """Return the content of a file that surface-setup saves: NAME.new if it is complete, else NAME."""
+    with contextlib.suppress(OSError, ValueError):
+        content, complete = unseal(read_file(path.with_name(path.name + '.new')))
+        if complete:
+            return content
+    return unseal(read_file(path))[0]
 
 
 def copy_config(source, runtime):
-    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    data = read_saved(source)
+    if not data:
+        raise ValueError('empty Wi-Fi configuration')
+    write_config(data, runtime)
+
+
+def write_config(data, runtime):
+    temporary = runtime / 'config.tmp'
+    with open(temporary, 'wb') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(data)
+    temporary.replace(runtime / 'wpa_supplicant.conf')
+
+
+def join_abandoned(clear=False):
+    """Tell whether a join ended without success, so that wpa_supplicant still has its network."""
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
-            raise ValueError('invalid Wi-Fi configuration file')
-        with os.fdopen(fd, 'rb', closefd=False) as stream:
-            data = stream.read(65537)
-        if len(data) > 65536:
-            raise ValueError('Wi-Fi configuration too large')
-        temporary = runtime / 'config.tmp'
-        with open(temporary, 'wb') as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            stream.write(data)
-        temporary.replace(runtime / 'wpa_supplicant.conf')
-    finally:
-        os.close(fd)
+        with open(SETUP_LOCK, 'r+') as lock:
+            if not os.fstat(lock.fileno()).st_size:
+                return False
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            abandoned = os.fstat(lock.fileno()).st_size > 0
+            if clear:
+                lock.truncate(0)
+            return abandoned
+    except (FileNotFoundError, BlockingIOError):
+        return False
 
 
 def stop_children(children):
@@ -53,32 +99,35 @@ def run():
     with open(RUNTIME / 'lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            try:
-                copy_config(SOURCE, RUNTIME)
-            except (OSError, ValueError):
-                print('surface-wifi: no usable configuration; Wi-Fi disabled', flush=True)
-                stopping.wait()
-                return
             while not stopping.is_set():
                 if not DEVICE.exists():
                     stopping.wait(2)
                     continue
+                join_abandoned(clear=True)
+                try:
+                    copy_config(SOURCE, RUNTIME)
+                except (OSError, ValueError):
+                    print('surface-wifi: no usable configuration; only scanning works', flush=True)
+                    write_config(NO_NETWORK, RUNTIME)
                 children = []
                 with open(RUNTIME / 'diagnostics.log', 'wb') as log:
                     try:
                         subprocess.run(['ip', 'link', 'set', 'dev', 'mlan0', 'up'], stdout=log, stderr=log, check=True)
-                        children.append(subprocess.Popen(['/sbin/wpa_supplicant', '-D', 'nl80211', '-i', 'mlan0', '-c', str(RUNTIME / 'wpa_supplicant.conf')], stdout=log, stderr=log))
-                        children.append(subprocess.Popen(['/sbin/udhcpc', '-f', '-R', '-i', 'mlan0', '-x', 'hostname:surface-rt', '-s', '/usr/share/udhcpc/default.script'], stdout=log, stderr=log))
+                        # surface-setup uses the global socket, because an operator's configuration can lack ctrl_interface.
+                        children.append(subprocess.Popen([SUPPLICANT, '-g', str(RUNTIME / 'global'), '-D', 'nl80211', '-i', 'mlan0', '-c', str(RUNTIME / 'wpa_supplicant.conf')], stdout=log, stderr=log))
+                        children.append(subprocess.Popen([DHCP, '-f', '-R', '-p', str(RUNTIME / 'udhcpc.pid'), '-i', 'mlan0', '-x', 'hostname:surface-rt', '-s', '/usr/share/udhcpc/default.script'], stdout=log, stderr=log))
                         while not stopping.wait(2):
-                            if not DEVICE.exists() or any(child.poll() is not None for child in children):
+                            if not DEVICE.exists() or any(child.poll() is not None for child in children) or join_abandoned():
                                 break
                     except (OSError, subprocess.SubprocessError):
                         pass
                     finally:
                         stop_children(children)
+                        (RUNTIME / 'udhcpc.pid').unlink(missing_ok=True)
                         subprocess.run(['ip', '-4', 'addr', 'flush', 'dev', 'mlan0'], stdout=log, stderr=log)
                         subprocess.run(['ip', 'link', 'set', 'dev', 'mlan0', 'down'], stdout=log, stderr=log)
-                stopping.wait(5)
+                if not join_abandoned():
+                    stopping.wait(5)
         finally:
             (RUNTIME / 'wpa_supplicant.conf').unlink(missing_ok=True)
             (RUNTIME / 'config.tmp').unlink(missing_ok=True)

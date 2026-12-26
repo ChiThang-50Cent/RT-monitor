@@ -80,6 +80,9 @@ class Surface:
         self.countdowns.append(seconds)
         self.journal.append(('draw', seconds))
 
+    def draw(self, items):
+        self.journal.append(('setup', items))
+
     def draw_idle(self, message=None):
         self.message = message
         self.journal.append(('idle-text', message))
@@ -732,6 +735,43 @@ class TouchInputBehavior(unittest.TestCase):
         self.assertEqual(len(touch.decode(press(2.0, 100, 100) + release(2.1))), 1)
 
 
+def finger(at, slot, tracking_id, x=None, y=None):
+    """One multi-touch frame; x and y are absent when the kernel has nothing new to say."""
+    position = [(3, code, value) for code, value in ((0x35, x), (0x36, y)) if value is not None]
+    return touch_frame(at, (3, 0x2f, slot), (3, 0x39, tracking_id), *position)
+
+
+class MultiTouchBehavior(unittest.TestCase):
+    def setUp(self):
+        self.touch = power.TouchInput(-1, (0, 1000), (0, 1000), slots=10)
+        self.touch.read_slots = lambda: None
+
+    def points(self, *frames):
+        return [(round(x * 1000), round(y * 1000)) for x, y, _ in self.touch.decode(b''.join(frames))]
+
+    def test_overlapping_fingers_keep_every_key_in_press_order(self):
+        for name, releases in (('first up first', (0, 1)), ('second up first', (1, 0))):
+            with self.subTest(name):
+                self.assertEqual(self.points(
+                    finger(1.0, 0, 5, 100, 100), finger(1.1, 1, 6, 800, 500),
+                    *(finger(1.2 + index / 10, slot, -1) for index, slot in enumerate(releases))),
+                    [(100, 100), (800, 500)])
+
+    def test_repeated_key_at_an_unchanged_position_is_kept(self):
+        self.assertEqual(self.points(finger(1.0, 0, 5, 100, 100), finger(1.1, 0, -1),
+                                     finger(1.2, 0, 6), finger(1.3, 0, -1)), [(100, 100)] * 2)
+
+    def test_resting_or_sliding_finger_is_not_completed_by_a_new_one(self):
+        self.assertEqual(self.points(finger(1.0, 0, 5, 100, 100), finger(3.0, 1, 6, 800, 500),
+                                     finger(3.1, 1, -1)), [(800, 500)])
+        self.assertEqual(self.points(finger(4.0, 2, 7, 100, 100), touch_frame(4.1, (3, 0x35, 400)),
+                                     finger(4.2, 3, 8, 800, 500), finger(4.3, 3, -1)), [(800, 500)])
+
+    def test_single_touch_copies_of_the_events_do_not_tap_twice(self):
+        self.assertEqual(self.points(press(1.0, 100, 100), finger(1.0, 0, 5, 100, 100),
+                                     release(1.1), finger(1.1, 0, -1)), [(100, 100)])
+
+
 class FakeProcess:
     def __init__(self, result=None):
         self.result = result
@@ -822,13 +862,13 @@ class UpdateNoticeBehavior(unittest.TestCase):
 class TapGatingBehavior(unittest.TestCase):
     def setUp(self):
         self.app = Appliance()
-        rects = power.button_rects(1366, 768, 3)
+        rects = power.idle_rects(1366, 768)
         self.renderer = types.SimpleNamespace(
             button_at=lambda x, y: power.button_at(rects, x * 1366, y * 768))
         self.started = []
         self.panel = power.RecoveryPanel(lambda action: self.started.append(action) or FakeProcess())
-        left, top, w, h = rects[2]
-        self.reboot = ((left + w / 2) / 1366, (top + h / 2) / 768, 0)
+        self.wifi, self.pair, _, _, self.reboot = (
+            ((left + w / 2) / 1366, (top + h / 2) / 768, 0) for left, top, w, h in rects)
 
     def taps(self, *taps):
         return power.handle_taps(list(taps), self.renderer, self.app.display, self.app.controller,
@@ -852,11 +892,102 @@ class TapGatingBehavior(unittest.TestCase):
         self.assertEqual(self.started, [])
         self.assertIsNone(self.panel.armed)
 
+    def test_setup_buttons_open_at_once_and_keep_the_receiver_away(self):
+        for button, state in ((self.wifi, power.Networks), (self.pair, power.StartPairing)):
+            self.taps(button)
+            self.assertIsInstance(self.app.controller.setup.state, state)
+            self.assertFalse(self.app.leases.allowed)
+            self.assertEqual(self.app.journal[-1], ('scanout', 'on'))
+            self.taps((0.05, 0.93, 0))  # Back or Cancel, where the idle screen restarts the network
+            self.assertIsNone(self.app.controller.setup.state)
+            self.assertTrue(self.app.leases.allowed)
+            self.assertEqual(self.app.journal[-1], ('idle', 60))
+        self.assertIsNone(self.panel.armed)
+
+    def test_setup_does_not_open_during_an_update(self):
+        self.app.controller.follow_update('Installing an update: 1%.', 0)
+        self.taps(self.wifi)
+        self.assertIsNone(self.app.controller.setup.state)
+        self.assertFalse(self.app.leases.allowed)
+
     def test_tap_on_blanked_panel_only_wakes_it(self):
         self.app.display.off = True
         self.assertFalse(self.taps(self.reboot))
         self.assertFalse(self.app.display.off)
         self.assertIsNone(self.panel.armed)
+
+
+class SetupPriorityBehavior(unittest.TestCase):
+    def setUp(self):
+        self.app = Appliance()
+        self.controller = self.app.controller
+
+        def fail(verb):
+            raise OSError('no doas in this test')
+        self.controller.setup.start = fail
+        self.controller.open_setup(power.Networks(), 0)
+
+    def test_short_power_press_closes_setup_and_turns_the_panel_off(self):
+        self.app.short(1)
+        self.assertIsNone(self.controller.setup.state)
+        self.assertTrue(self.app.leases.allowed)
+        self.assertEqual(self.app.panel.brightness, 0)
+
+    def test_shutdown_confirmation_closes_setup_and_holds_the_display_until_cancelled(self):
+        self.app.hold(1)
+        self.assertIsNone(self.controller.setup.state)
+        self.assertFalse(self.app.leases.allowed)
+        self.app.visible(4.1)
+        self.app.event('up', 4.5)
+        self.controller.poll_setup(4.6)
+        self.assertFalse(self.app.leases.allowed)
+        self.assertEqual(self.app.surface.countdowns, [30])
+        self.app.event('down', 5)
+        self.assertTrue(self.app.leases.allowed)
+
+    def test_update_notice_closes_setup_and_keeps_the_receiver_away(self):
+        self.controller.follow_update('Checking the update.', 1)
+        self.assertIsNone(self.controller.setup.state)
+        self.assertFalse(self.app.leases.allowed)
+        self.controller.follow_update(None, 7)
+        self.assertTrue(self.app.leases.allowed)
+
+    def test_timeout_and_failures_give_the_display_back(self):
+        self.controller.poll_setup(1)
+        self.assertFalse(self.app.leases.allowed)
+        self.controller.poll_setup(181)
+        self.assertIsNone(self.controller.setup.state)
+        self.assertTrue(self.app.leases.allowed)
+
+        def broken(*args):
+            raise RuntimeError('secret')
+        for target, name in ((self.app.surface, 'draw'), (self.app.leases, 'revoke'), (self.app.display, 'awake')):
+            with self.subTest(name), patch.object(target, name, broken), patch('sys.stderr', io.StringIO()) as log:
+                self.controller.open_setup(power.StartPairing(), 200)
+                self.controller.poll_setup(200)
+                self.assertIsNone(self.controller.setup.state)
+                self.assertTrue(self.app.leases.allowed)
+                self.assertIn('error', self.controller.setup.notice)
+                self.assertNotIn('secret', log.getvalue())
+
+    def test_unchanged_screen_is_drawn_once(self):
+        for at in (1, 2, 3):
+            self.controller.poll_setup(at)
+        self.assertEqual(sum(entry[0] == 'setup' for entry in self.app.journal), 1)
+
+
+class NetworkStatusBehavior(unittest.TestCase):
+    def test_cable_is_not_the_only_way(self):
+        with tempfile.TemporaryDirectory() as directory:
+            net = Path(directory) / 'eth0'
+            self.assertIn('Tap Wi-Fi', power.network_status(net, lambda name: None))
+            ready = power.network_status(net, lambda name: '192.168.1.165')
+            self.assertIn('192.168.1.165', ready)
+            self.assertNotIn('ethernet', ready)
+            net.mkdir()
+            self.assertIn('Tap Wi-Fi', power.network_status(net, lambda name: None))
+            (net / 'carrier').write_text('1\n')
+            self.assertIn('10.42.0.1', power.network_status(net, lambda name: '192.168.1.165'))
 
 
 class NetworkReportBehavior(unittest.TestCase):
@@ -913,11 +1044,11 @@ class NetworkReportBehavior(unittest.TestCase):
 
 class ButtonLayoutBehavior(unittest.TestCase):
     def test_buttons_fit_the_panel_and_hit_testing_matches_them(self):
-        rects = power.button_rects(1366, 768, 3)
+        rects = power.idle_rects(1366, 768)
+        self.assertEqual(len(rects), 5)
         for index, (left, top, w, h) in enumerate(rects):
             self.assertTrue(0 <= left and left + w <= 1366 and 0 <= top and top + h <= 768)
             self.assertEqual(power.button_at(rects, left + w // 2, top + h // 2), index)
-        self.assertLessEqual(rects[0][0] + rects[0][2], rects[1][0])
         self.assertIsNone(power.button_at(rects, 683, 100))
 
 

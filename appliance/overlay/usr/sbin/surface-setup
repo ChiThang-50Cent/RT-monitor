@@ -1,0 +1,480 @@
+#!/usr/bin/python3
+"""Join a Wi-Fi network and pair a PC for the setup screens of surface-idle.
+
+Usage, as root: surface-setup scan | join | pair   (the join request is one JSON line on stdin)
+join and pair end when stdin closes, so a crashed screen leaves no open port and no half-made change.
+"""
+import base64
+import contextlib
+import fcntl
+import hashlib
+import hmac
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), str(Path(__file__).with_name(name)))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+update = load('surface-update')
+wifi = load('surface-wifi')
+
+KEYS = Path('/media/boot/appliance/identity/authorized_keys')
+HOST_KEY = Path('/etc/ssh/ssh_host_ed25519_key.pub')
+SSH_DIR = Path('/home/user/.ssh')
+USER = 10000
+LINE_MAX = 4096
+SIOCGIFADDR = 0x8915
+BSS_FIELDS = 'MASK=0x1881'  # id, level, flags, ssid
+SUPPLICANT_S = 20  # surface-wifi needs a few seconds to start a new session.
+SCAN_S = 15
+RELEASE_S = 5
+ASSOCIATE_S = 30
+ADDRESS_S = 30
+RESTORE_S = 25
+
+PORT = 24728
+ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+WINDOW_S = 300
+CLIENT_S = 10
+ATTEMPTS = 5
+KEY_PREFIX = b'\0\0\0\x0bssh-ed25519\0\0\0\x20'
+
+
+class Failed(Exception):
+    """The action failed for a reason that the screen knows."""
+
+
+class Gone(Exception):
+    """The screen closed stdin or stopped reading."""
+
+
+def emit(message):
+    try:
+        os.write(sys.stdout.fileno(), json.dumps(message).encode() + b'\n')
+    except BrokenPipeError:
+        raise Gone from None
+
+
+def wait(deadline, source=None, watched=True):
+    """Return True once source has data and False at the deadline. Raise Gone if the screen is gone."""
+    stdin, stdout = sys.stdin.fileno(), sys.stdout.fileno()
+    poll = select.poll()
+    if watched:
+        poll.register(stdin, select.POLLIN)
+        poll.register(stdout, 0)  # Reports only that nobody reads it any more.
+    if source is not None:
+        poll.register(source, select.POLLIN)
+    while True:
+        left = max(0, deadline - time.monotonic())
+        ready = dict(poll.poll(left * 1000))
+        if watched and (stdout in ready or stdin in ready and not os.read(stdin, LINE_MAX)):
+            raise Gone
+        if source is not None and source.fileno() in ready:
+            return True
+        if not left:
+            return False
+
+
+def address():
+    """Return the IPv4 address of the Wi-Fi interface, or None."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            reply = fcntl.ioctl(probe, SIOCGIFADDR, struct.pack('256s', wifi.DEVICE.name.encode()))
+        except OSError:
+            return None
+    return socket.inet_ntoa(reply[20:24])
+
+
+# Saved files
+
+def finish(path):
+    """Copy a complete NAME.new over NAME in place and remove it. Return whether it was complete."""
+    new = path.with_name(path.name + '.new')
+    try:
+        data = wifi.read_file(new)
+    except (FileNotFoundError, ValueError):
+        data = b''
+    complete = wifi.unseal(data)[1]
+    if complete:
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'wb') as out:
+            out.write(data)
+            out.truncate()
+            out.flush()
+            os.fsync(out.fileno())
+        update.sync_dir(path.parent)
+    new.unlink(missing_ok=True)
+    update.sync_dir(path.parent)
+    return complete
+
+
+def save(path, content):
+    """Replace a saved file. After a power cut at any point, wifi.read_saved returns the old or the new content."""
+    finish(path)  # After an interrupted save, NAME.new can be the only complete copy.
+    new = path.with_name(path.name + '.new')
+    try:
+        update.store(new, [content, f'# sha256 {hashlib.sha256(content).hexdigest()}\n'.encode()])
+        update.sync_dir(path.parent)
+    except OSError:
+        new.unlink(missing_ok=True)
+        raise
+    if not finish(path):
+        raise OSError(f'{path.name} was not saved')
+
+
+# Wi-Fi
+
+class Supplicant:
+    """The global control socket that surface-wifi gives wpa_supplicant."""
+
+    def __init__(self, watched=True):
+        deadline = time.monotonic() + SUPPLICANT_S
+        while True:
+            try:
+                self.commands = self.connect()
+                self.command('PING')
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+            wait(time.monotonic() + 0.5, watched=watched)
+
+    @staticmethod
+    def connect():
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        connection.settimeout(5)
+        connection.bind('')  # An abstract address leaves no file behind.
+        connection.connect(str(wifi.RUNTIME / 'global'))
+        return connection
+
+    def command(self, text):
+        self.commands.send(f'IFNAME={wifi.DEVICE.name} {text}'.encode())
+        reply = self.commands.recv(65536).decode('utf-8', 'replace')
+        if reply.startswith('FAIL'):
+            raise OSError('wpa_supplicant refused ' + text.split()[0])  # The rest can be a secret.
+        return reply.rstrip('\n')
+
+    def fields(self, text):
+        return dict(line.partition('=')[::2] for line in self.command(text).splitlines())
+
+    def attach(self):
+        events = self.connect()
+        events.send(b'ATTACH')
+        if events.recv(LINE_MAX) != b'OK\n':
+            raise OSError('wpa_supplicant refused ATTACH')
+        return events
+
+
+def messages(events, deadline, watched=True):
+    """Yield the events until the deadline, without their "IFNAME=mlan0 <3>" prefix."""
+    while wait(deadline, events, watched):
+        yield events.recv(LINE_MAX).decode('utf-8', 'replace').partition('>')[2]
+
+
+def unescape(text):
+    """Decode the SSID notation of wpa_supplicant."""
+    named = {b'n': b'\n', b'r': b'\r', b't': b'\t', b'e': b'\x1b'}
+    return re.sub(rb'\\(?:x([0-9a-f]{2})|(.))',
+                  lambda match: bytes([int(match[1], 16)]) if match[1] else named.get(match[2], match[2]),
+                  text.encode())
+
+
+def scan():
+    supplicant = Supplicant(watched=False)
+    events = supplicant.attach()
+    with contextlib.suppress(OSError):  # It refuses while another scan runs; that one has results too.
+        supplicant.command('SCAN')
+    for message in messages(events, time.monotonic() + SCAN_S, watched=False):
+        if message.startswith('CTRL-EVENT-SCAN-RESULTS'):
+            break
+    status = supplicant.fields('STATUS')
+    current = unescape(status.get('ssid', '')) if status.get('wpa_state') == 'COMPLETED' else None
+    networks = {}
+    # One request per access point, because wpa_supplicant cuts a SCAN_RESULTS reply at 4 KiB.
+    bss = supplicant.fields('BSS FIRST ' + BSS_FIELDS)
+    while bss:
+        ssid, signal_dbm, flags = unescape(bss.get('ssid', '')), int(bss['level']), bss['flags']
+        # Key management is a list such as [WPA2-PSK+SAE-CCMP]; a plain PSK must be in it.
+        supported = re.search(r'\[WPA2?-(?:[^\]]*\+)?PSK(?!-SHA256)[+\]-]', flags) is not None
+        rank = supported, signal_dbm  # An open access point with the same name must not hide a usable one.
+        if ssid.strip(b'\0') and (ssid not in networks or rank > (networks[ssid]['supported'], networks[ssid]['signal'])):
+            networks[ssid] = {
+                'ssid': ssid.hex(), 'signal': signal_dbm, 'current': ssid == current,
+                'secure': re.search('WPA|RSN|WEP|SAE|OWE', flags) is not None, 'supported': supported}
+        bss = supplicant.fields(f"BSS NEXT-{bss['id']} {BSS_FIELDS}")
+    return sorted(networks.values(), key=lambda network: -network['signal'])
+
+
+def derive(ssid, secret):
+    """Return the PSK like appliance/provision-wifi.py."""
+    if re.fullmatch(r'[0-9a-fA-F]{64}', secret):
+        return secret.lower()
+    if 8 <= len(secret) <= 63 and all(32 <= ord(c) <= 126 for c in secret):
+        return hashlib.pbkdf2_hmac('sha1', secret.encode('ascii'), ssid, 4096, 32).hex()
+    raise Failed('password')
+
+
+def configuration(ssid, psk):
+    """Return the file that appliance/provision-wifi.py writes."""
+    return ('ctrl_interface=DIR=/run/surface-wifi/control GROUP=0\n'
+            'update_config=0\nnetwork={\n'
+            f'    ssid={ssid.hex()}\n    psk={psk}\n'
+            '    key_mgmt=WPA-PSK\n}\n').encode()
+
+
+def signal_dhcp(signum):
+    try:
+        os.kill(int((wifi.RUNTIME / 'udhcpc.pid').read_text()), signum)
+    except (OSError, ValueError):
+        raise Failed('address') from None
+
+
+def associate(supplicant, ssid, psk):
+    """Move the running wpa_supplicant to the network and return its id there."""
+    supplicant.command('DISCONNECT')  # From here on, every handshake is one with the new network.
+    events = supplicant.attach()
+    network = supplicant.command('ADD_NETWORK')
+    for name, value in (('ssid', ssid.hex()), ('psk', psk), ('key_mgmt', 'WPA-PSK')):
+        supplicant.command(f'SET_NETWORK {network} {name} {value}')
+    supplicant.command(f'SELECT_NETWORK {network}')
+    for message in messages(events, time.monotonic() + ASSOCIATE_S):
+        if message.startswith('CTRL-EVENT-CONNECTED ') and f'[id={network} ' in message:
+            return network
+        if (message.startswith('WPA: 4-Way Handshake failed')
+                or message.startswith(f'CTRL-EVENT-SSID-TEMP-DISABLED id={network} ')
+                and message.endswith('reason=WRONG_KEY')):
+            raise Failed('password')
+    raise Failed('not-found')
+
+
+def new_address(supplicant, network):
+    """Return a DHCP address of the network. The caller has released the earlier lease."""
+    signal_dhcp(signal.SIGUSR1)
+    deadline = time.monotonic() + ADDRESS_S
+    while (found := address()) is None:
+        if time.monotonic() >= deadline:
+            raise Failed('address')
+        wait(time.monotonic() + 0.25)
+    status = supplicant.fields('STATUS')
+    if status.get('id') != network or status.get('wpa_state') != 'COMPLETED':
+        raise Failed('address')
+    return found
+
+
+def join(lock, ssid, secret):
+    psk = derive(ssid, secret)
+    emit({'state': 'joining'})
+    try:
+        supplicant = Supplicant()
+        lock.write('joining')  # Until this is gone, the end of this process makes surface-wifi start over.
+        lock.flush()
+        signal_dhcp(signal.SIGUSR2)
+        deadline = time.monotonic() + RELEASE_S
+        while address() is not None:
+            if time.monotonic() >= deadline:
+                raise Failed('address')
+            wait(time.monotonic() + 0.1)
+        found = new_address(supplicant, associate(supplicant, ssid, psk))
+    except OSError:
+        raise Failed('not-found') from None
+    wait(time.monotonic())
+    try:
+        with update.writable():
+            save(wifi.SOURCE, configuration(ssid, psk))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise Failed('save') from None
+    lock.truncate(0)
+    return {'state': 'done', 'address': found}
+
+
+def await_restore():
+    """Wait until surface-wifi has dropped a failed join and starts the saved network again."""
+    deadline = time.monotonic() + RESTORE_S
+    while os.stat(wifi.SETUP_LOCK).st_size and time.monotonic() < deadline:
+        time.sleep(0.2)
+
+
+# Pairing
+
+def matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def valid_key(key):
+    """Accept only a bare ed25519 key: 68 base64 characters are exactly its 51 bytes."""
+    return matches('ssh-ed25519 [A-Za-z0-9+/]{68}', key) and base64.b64decode(key.split()[1]).startswith(KEY_PREFIX)
+
+
+def publish(content):
+    """Give sshd the saved keys. The user owns the directory, so follow none of its links."""
+    SSH_DIR.mkdir(mode=0o700, exist_ok=True)
+    directory = os.open(SSH_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(directory, USER, USER)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink('authorized_keys.new', dir_fd=directory)
+        fd = os.open('authorized_keys.new', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+        with os.fdopen(fd, 'wb') as out:
+            os.fchown(fd, USER, USER)
+            out.write(content)
+        os.rename('authorized_keys.new', 'authorized_keys', src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def authorize(key):
+    with update.writable():
+        try:
+            keys = wifi.read_saved(KEYS)
+        except FileNotFoundError:
+            keys = b''
+        if key.encode().split() not in [line.split()[:2] for line in keys.splitlines()]:
+            if keys and not keys.endswith(b'\n'):
+                keys += b'\n'
+            keys += f'{key} rt-monitor\n'.encode()
+            save(KEYS, keys)
+    publish(keys)
+
+
+def tag(secret, *fields):
+    return hmac.new(secret, json.dumps(fields, separators=(',', ':')).encode(), 'sha256').hexdigest()
+
+
+def send(client, message):
+    client.sendall(json.dumps(message).encode() + b'\n')
+
+
+def read_line(client, deadline):
+    data = b''
+    while b'\n' not in data:
+        chunk = client.recv(LINE_MAX - len(data)) if len(data) < LINE_MAX and wait(deadline, client) else b''
+        if not chunk:
+            raise ValueError('no complete line')
+        data += chunk
+    return data.partition(b'\n')[0]
+
+
+def challenge(client, code, host, deadline):
+    """Return the key of a PC that knows the code, with our answer to it, or None if the code is wrong.
+
+    Raise ValueError if the PC sends no valid tag line; that is not an attempt.
+    """
+    salt = secrets.token_bytes(16)
+    send(client, {'v': 1, 'salt': salt.hex(), 'host': host})
+    reply = json.loads(read_line(client, deadline))
+    if not isinstance(reply, dict) or set(reply) != {'nonce', 'key', 'tag'}:
+        raise ValueError('the reply needs exactly nonce, key, and tag')
+    nonce, key = reply['nonce'], reply['key']
+    if not matches('[0-9a-f]{32}', nonce) or not matches('[0-9a-f]{64}', reply['tag']) or not valid_key(key):
+        raise ValueError('invalid nonce, key, or tag')
+    secret = hashlib.scrypt(code.encode(), salt=salt + bytes.fromhex(nonce), n=2**14, r=8, p=1, dklen=32)
+    if not hmac.compare_digest(reply['tag'], tag(secret, 'pc', salt.hex(), host, nonce, key)):
+        return None
+    return key, tag(secret, 'surface', salt.hex(), host, nonce, key)
+
+
+def pair():
+    found = address()
+    if found is None:
+        raise Failed('no-wifi')
+    host = ' '.join(HOST_KEY.read_text().split()[:2])
+    if not valid_key(host):
+        raise ValueError('invalid SSH host key')
+    code = ''.join(secrets.choice(ALPHABET) for _ in range(8))
+    left = ATTEMPTS
+    with socket.create_server((found, PORT), backlog=1) as server:
+        deadline = time.monotonic() + WINDOW_S
+        emit({'state': 'waiting', 'address': found, 'code': f'{code[:4]}-{code[4:]}', 'seconds': WINDOW_S})
+        server.settimeout(1)  # A client can disappear between poll and accept.
+        while wait(deadline, server):
+            try:
+                client = server.accept()[0]
+            except OSError:
+                continue
+            with client:
+                client.settimeout(1)
+                try:
+                    proof = challenge(client, code, host, min(deadline, time.monotonic() + CLIENT_S))
+                except (OSError, ValueError, RecursionError):
+                    continue
+                if proof is None:
+                    left -= 1
+                    with contextlib.suppress(OSError):
+                        send(client, {'ok': False, 'error': 'code'})
+                    if not left:
+                        raise Failed('attempts')
+                    emit({'state': 'wrong', 'left': left})
+                    continue
+                wait(time.monotonic())
+                key, answer = proof
+                try:
+                    authorize(key)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    with contextlib.suppress(OSError):
+                        send(client, {'ok': False, 'error': 'save'})
+                    raise Failed('save') from None
+                with contextlib.suppress(OSError):
+                    send(client, {'ok': True, 'tag': answer})
+                return {'state': 'done'}
+    raise Failed('expired')
+
+
+def read_request():
+    """Return the SSID and the password of a join request."""
+    request = json.loads(sys.stdin.buffer.readline(LINE_MAX))
+    if not isinstance(request, dict) or set(request) != {'ssid', 'passphrase'} or not isinstance(request['passphrase'], str):
+        raise ValueError('the request needs exactly ssid and passphrase')
+    if not matches('(?:[0-9a-f]{2}){1,32}', request['ssid']):
+        raise ValueError('invalid ssid')
+    return bytes.fromhex(request['ssid']), request['passphrase']
+
+
+def main(arguments):
+    os.umask(0o077)
+    if arguments == ['scan']:
+        emit(scan())
+        return
+    if arguments not in (['join'], ['pair']):
+        raise ValueError('usage: surface-setup scan|join|pair')
+    request = read_request() if arguments == ['join'] else None
+    with open(wifi.SETUP_LOCK, 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            emit({'state': 'failed', 'reason': 'busy'})
+            return
+        try:
+            result = pair() if request is None else join(lock, *request)
+        except Failed as failure:
+            result = {'state': 'failed', 'reason': str(failure)}
+        except Gone:
+            result = None
+    if request is not None:
+        await_restore()
+    if result is not None:
+        emit(result)
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except Gone:
+        pass
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f'surface-setup: {error}')

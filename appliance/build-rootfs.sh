@@ -60,7 +60,7 @@ apk --arch armv7 --root /target --initdb --no-network --no-scripts add "$@"
 echo "Running busybox setup and package install triggers under proot+qemu-arm..."
 proot -q qemu-arm -r /target -0 /bin/busybox sh -c "
     /bin/busybox --install -s
-    apk fix --scripts
+    apk fix --scripts && mkfontdir /usr/share/fonts/misc
 "
 
 cp /target/lib/firmware/mrvl/sd8797_uapsta.bin.zst /tmp/surface-firmware.zst
@@ -83,7 +83,7 @@ test -u /target/usr/bin/doas
 
 # Ensure critical permissions
 mkdir -p /target/media/boot /target/run /target/var/run /target/home/user
-chmod 755 /target/usr/sbin/surface-boot-select /target/usr/sbin/surface-update /target/usr/sbin/surface-net-recover /target/usr/libexec/surface-idle
+chmod 755 /target/usr/sbin/surface-boot-select /target/usr/sbin/surface-update /target/usr/sbin/surface-setup /target/usr/sbin/surface-net-recover /target/usr/libexec/surface-idle
 chmod 400 /target/etc/doas.conf
 chmod 640 /target/etc/shadow
 chmod 600 /target/etc/ssh/sshd_config

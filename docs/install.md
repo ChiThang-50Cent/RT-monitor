@@ -159,7 +159,9 @@ It does these things, and you can repeat it safely:
 4. It asks once for the password of `user` on the Surface, so that the Surface accepts the PC's key.
 5. It saves the ID of the Surface's boot partition. The PC scripts find the Surface's disk only by this ID.
 
-Everything goes to `device/`, which Git ignores. Keep a copy of that directory: the new OS has no password, so it accepts only this key.
+Everything goes to `device/`, which Git ignores. Keep a copy of that directory: the new OS has no password. Without this key, you can only [pair the PC again on the Surface's screen](operate.md#connect-a-new-pc-without-a-cable).
+
+Setup asks for an address first when the cable does not answer yet. Leave it empty to continue with the cable.
 
 ## 6. Get the OS ready
 
@@ -233,6 +235,8 @@ journalctl --user -u surface-display.service -f
 
 Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wider prefixes. Wi-Fi does not install a gateway or change DNS. The PC must be in the same local network, over Wi-Fi or by cable to the router. A captive portal, enterprise authentication, or WPA3-only setup needs an operator-managed standard supplicant configuration and is not supported by the WPA-PSK helper.
 
+On a Surface that already runs a release with the **Wi-Fi** button, [choose the network on its screen](operate.md#choose-a-wi-fi-network) and skip the steps below. They put the configuration on the boot partition from the PC.
+
 1. Create a configuration outside the checkout. The hidden prompt accepts an ASCII passphrase or a 64-digit hexadecimal PSK:
 
 	```sh
@@ -253,6 +257,6 @@ Use a WPA-PSK AP whose IPv4 subnet does not overlap `10.42.0.0/24`, including wi
 
 	The build scripts and installers do not perform this step. FAT does not enforce per-file modes or encrypt secrets. The initramfs mounts the boot volume root-only with `fmask=0177,dmask=0077`, and the service copies the config into root-only `/run/surface-wifi` with mode `0600`.
 
-3. Install the image as described above and start it. Then [use the display over Wi-Fi](operate.md#use-the-display-over-wi-fi). Without a configuration, Wi-Fi stays disabled. An absent device, unavailable AP, or bad credentials cannot delay SSH or the display runlevel.
+3. Install the image as described above and start it. Then [use the display over Wi-Fi](operate.md#use-the-display-over-wi-fi). Without a configuration, the Surface joins no network. An absent device, unavailable AP, or bad credentials cannot delay SSH or the display runlevel.
 
 On the developer's Surface, Wi-Fi joined the network, got a DHCP lease, and accepted pinned SSH with USB Ethernet unplugged (October 2026). The current build, which has an older Wi-Fi firmware package, also joined and accepted pinned SSH over Wi-Fi (December 2026). Recovery after the access point disappears has not been tested.

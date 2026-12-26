@@ -2,13 +2,17 @@
 """Set up and update the Surface RT second monitor over its ethernet cable or Wi-Fi."""
 import argparse
 import hashlib
+import hmac
 import importlib.machinery
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -26,6 +30,12 @@ UPDATER = '/usr/sbin/surface-update'
 NO_UPDATER = 69
 BOOT_LIMIT = 600  # The owner may have to press Power.
 BOOT_POLL = 2
+PAIR_PORT = 24728
+PAIR_LIMIT = 30  # Seconds for one attempt. The Surface may first have to drop another connection.
+PAIR_LINE = 4096
+PAIR_CODE = '[2-9A-HJ-NP-Z]{8}'
+# "ssh-ed25519" and the base64 of its 51 bytes: the fixed type and length, then the 32-byte key.
+HOST_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-P][A-Za-z0-9+/]{42}'
 # Name on the Surface: name in releases/<id>/.
 PAYLOAD = {
     'zImage': 'zImage-efi',
@@ -94,8 +104,8 @@ def paired():
 def ssh_command(*command, address=None):
     """Reach the Surface at an address in ssh_config form, or where ssh_config says."""
     if not paired():
-        raise Failed('This PC does not know your Surface yet. Connect the ethernet cable and run '
-                     './surface setup first.')
+        raise Failed('This PC does not know your Surface yet. Run ./surface setup first. '
+                     'It works over Wi-Fi or with the ethernet cable.')
     # Without keepalives, a cable pulled during an update would hang for many minutes.
     return ['ssh', '-F', str(DEVICE / 'ssh_config'), '-o', 'ServerAliveInterval=10',
             '-o', 'ServerAliveCountMax=6', *([] if address is None else ['-o', f'HostName={address}']),
@@ -277,8 +287,22 @@ def send_release(path, manifest, sums):
 
 # --- setup
 
+def has_cable_address():
+    return f' {PC_IP}/' in output('ip', '-4', '-o', 'address')
+
+
+def cable_answers():
+    if not has_cable_address():
+        return False
+    try:
+        socket.create_connection((SURFACE_IP, 22), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
 def setup_network(interface):
-    if f' {PC_IP}/' in output('ip', '-4', '-o', 'address'):
+    if has_cable_address():
         print('Network: already in place')
         return
     if interface is None and paired():
@@ -293,7 +317,8 @@ def setup_network(interface):
                if line.endswith(':ethernet')]
     if interface is None:
         if not devices:
-            raise Failed('This PC has no ethernet port. Plug in an adapter and run setup again.')
+            raise Failed('This PC has no ethernet port. Plug in an adapter and run setup again, '
+                         'or enter the address from the Surface to use Wi-Fi.')
         if len(devices) > 1 or devices[0] in output('ip', '-4', 'route', 'show', 'default').split():
             raise Failed('Which ethernet port leads to the Surface? Do not choose the one that connects '
                          f'this PC to the internet.\nPorts: {", ".join(devices)}\n'
@@ -368,6 +393,112 @@ def setup_pairing():
     print(f'Pairing: {done}')
 
 
+def ask_address():
+    """Return the address that the Surface shows, or None to use the cable."""
+    print('On the idle screen of the Surface, tap "Pair a PC". It shows an address and a code.\n'
+          'To use the ethernet cable instead, connect it and leave the address empty.')
+    while text := input('Address: ').strip():
+        try:
+            return str(ipaddress.IPv4Address(text))
+        except ValueError:
+            print('That is not an address like 192.168.1.165.')
+    return None
+
+
+def ask_code():
+    while True:
+        code = re.sub(r'[\s-]', '', input('Code: ')).upper()
+        if re.fullmatch(PAIR_CODE, code):
+            return code
+        print('The code has 8 letters and digits, without 0, 1, I and O.')
+
+
+def receive(connection, deadline):
+    """Read one JSON object that ends with a newline."""
+    line = b''
+    while not line.endswith(b'\n'):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('timed out')
+        if len(line) == PAIR_LINE:
+            raise ValueError
+        connection.settimeout(left)
+        chunk = connection.recv(PAIR_LINE - len(line))
+        if not chunk:
+            raise ConnectionError
+        line += chunk
+    message = json.loads(line)
+    if not isinstance(message, dict):
+        raise ValueError
+    return message
+
+
+def field(message, name, pattern):
+    value = message.get(name)
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        raise ValueError
+    return value
+
+
+def exchange_keys(address, code, key):
+    """Give the Surface the key of this PC. Return its proven host key, or None if the code is wrong."""
+    try:
+        with socket.create_connection((address, PAIR_PORT), timeout=PAIR_LIMIT) as connection:
+            deadline = time.monotonic() + PAIR_LIMIT
+            hello = receive(connection, deadline)
+            if hello.get('v') != 1:
+                raise ValueError
+            salt, host = field(hello, 'salt', '[0-9a-f]{32}'), field(hello, 'host', HOST_KEY)
+            nonce = secrets.token_hex(16)
+            # With the nonce in it, nobody can choose a salt and prepare the keys of all codes in advance.
+            secret = hashlib.scrypt(code.encode(), salt=bytes.fromhex(salt + nonce), n=2**14, r=8, p=1, dklen=32)
+
+            def tag(role):
+                signed = json.dumps([role, salt, host, nonce, key], separators=(',', ':'))
+                return hmac.new(secret, signed.encode(), hashlib.sha256).hexdigest()
+
+            connection.sendall(json.dumps({'nonce': nonce, 'key': key, 'tag': tag('pc')}).encode() + b'\n')
+            answer = receive(connection, deadline)
+            if answer.get('ok') is True:
+                if not hmac.compare_digest(field(answer, 'tag', '[0-9a-f]{64}'), tag('surface')):
+                    raise Failed(f'The device at {address} does not know the code, so it is not your Surface. '
+                                 'Nothing was stored.')
+                return host
+            if answer.get('ok') is not False or answer.get('error') not in ('code', 'save'):
+                raise ValueError
+            if answer['error'] == 'save':
+                raise Failed('The Surface could not save the key of this PC. Restart the Surface and try again.')
+            return None
+    except ConnectionError:
+        raise Failed(f'The Surface at {address} is not waiting for a PC. '
+                     'Tap "Pair a PC" on it again and run ./surface setup.') from None
+    except OSError as error:
+        raise Failed(f'Cannot connect to {address}: {error.strerror or error}\n'
+                     'Check the address, and that this PC is in the same Wi-Fi network as the Surface.') from None
+    except (ValueError, RecursionError):
+        raise Failed(f'The answer from {address} is not valid. Check that this is the address on the Surface.') from None
+
+
+def pair_over_wifi(address):
+    key = ' '.join((DEVICE / 'id_ed25519.pub').read_text().split()[:2])
+    while (host := exchange_keys(address, ask_code(), key)) is None:
+        print('The code is wrong. Enter the code that the Surface shows now.')
+    known_hosts, fallback = DEVICE / 'known_hosts', stored_fallback()
+    stream = open(known_hosts, 'x')  # Never replaces a pairing.
+    try:
+        with stream:
+            stream.write(f'surface {host}\n')
+        # If setup is killed from here on, the next one still reaches the Surface and completes.
+        write_ssh_config(address)
+        setup_wifi(address)
+        setup_device_conf()
+    except BaseException:
+        known_hosts.unlink()
+        write_ssh_config(fallback)
+        raise
+    print('Pairing: done')
+
+
 def setup_device_conf():
     uuid = remote(READ_UUID).strip()
     if not re.fullmatch('[0-9A-F]{4}-[0-9A-F]{4}', uuid):
@@ -411,14 +542,21 @@ def setup(args):
     if args.wifi is not None:
         setup_wifi(args.wifi)
         return
-    setup_network(args.interface)
-    setup_key()
-    setup_pairing()
-    setup_device_conf()
-    try:
-        setup_wifi()
-    except Failed as error:
-        print(f'Wi-Fi: not set up. {error}')
+    address = None
+    if args.interface is None and not (DEVICE / 'known_hosts').exists() and not cable_answers():
+        address = ask_address()
+    if address is not None:
+        setup_key()
+        pair_over_wifi(address)
+    else:
+        setup_network(args.interface)
+        setup_key()
+        setup_pairing()
+        setup_device_conf()
+        try:
+            setup_wifi()
+        except Failed as error:
+            print(f'Wi-Fi: not set up. {error}')
     print('The Surface is set up. Next: ./surface status')
 
 
@@ -508,9 +646,9 @@ def ssh(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog='./surface', description='Set up, update and repair the Surface RT second monitor.',
-        epilog='Connect the Surface to this PC with the ethernet cable, run "./surface setup" once, '
-               'and use "./surface update" from then on. The cable is used when it works; without it, '
-               'the Surface is reached over Wi-Fi if setup found it there.')
+        epilog='Run "./surface setup" once, and use "./surface update" from then on. Setup works over Wi-Fi, '
+               'with a code that the Surface shows, or with the ethernet cable. The cable is used when it works; '
+               'without it, the Surface is reached over Wi-Fi if setup found it there.')
     commands = parser.add_subparsers(metavar='COMMAND', required=True)
 
     def add(function, text):
@@ -520,9 +658,9 @@ def main(argv=None):
 
     options = add(setup, 'connect this PC to your Surface; safe to repeat').add_mutually_exclusive_group()
     options.add_argument(
-        '--interface', metavar='NAME', help='ethernet port that leads to the Surface, if this PC has several')
+        '--interface', metavar='NAME', help='set up over the ethernet cable, with this port of the PC')
     options.add_argument(
-        '--wifi', metavar='ADDRESS', help='only set up Wi-Fi, without the cable, on a PC that is already paired; '
+        '--wifi', metavar='ADDRESS', help='only add Wi-Fi on a PC that is already paired; '
                                           'the Surface shows this address on its idle screen')
     add(status, 'show what the Surface runs, its free space, its power, and the last picture it confirmed')
     add(update, 'install the newest release on the Surface and restart it').add_argument(

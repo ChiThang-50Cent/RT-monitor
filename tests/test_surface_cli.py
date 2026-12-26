@@ -1,5 +1,7 @@
+import base64
 import contextlib
 import hashlib
+import hmac
 import importlib.machinery
 import importlib.util
 import io
@@ -8,10 +10,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -25,6 +29,9 @@ MLAN0 = (r'''2: mlan0    inet 192.168.1.165/24 brd 192.168.1.255 scope global ml
 2: mlan0    inet6 2405:4802::ff:fe00:5/64 scope global dynamic flags 100 \       valid_lft 86sec preferred_lft 86sec
 2: mlan0    inet6 fe80::ff:fe00:5/64 scope link \       valid_lft forever preferred_lft forever
 ''')
+CODE = 'ABCD-2345'
+HOST, OTHER_HOST, PC_KEY = ('ssh-ed25519 ' + base64.b64encode(
+    b'\0\0\0\x0bssh-ed25519\0\0\0\x20' + bytes([fill]) * 32).decode() for fill in (1, 2, 0))
 ROUTE = f'{WIFI} dev wlan0 src 192.168.1.157 uid 1000 \n    cache \n'
 # What setup wrote before it knew Wi-Fi.
 OLD_CONFIG = '''Host surface
@@ -77,7 +84,7 @@ if name == 'ssh-keygen':
         finish('256 SHA256:fingerprint surface (ED25519)\n')
     key = pathlib.Path(args[args.index('-f') + 1])
     key.write_text('private')
-    key.with_suffix('.pub').write_text('public')
+    key.with_suffix('.pub').write_text('{pc_key} rt-monitor\n')
     finish()
 if name == 'ssh-copy-id':
     state['login'] = True
@@ -152,17 +159,27 @@ class CliTestCase(unittest.TestCase):
         binaries = self.dir / 'bin'
         binaries.mkdir()
         for name in ('ssh', 'ssh-keygen', 'ssh-keyscan', 'ssh-copy-id', 'nmcli', 'ip', 'journalctl'):
-            (binaries / name).write_text(STUB.replace('{python}', sys.executable, 1))
+            (binaries / name).write_text(STUB.replace('{python}', sys.executable, 1).replace('{pc_key}', PC_KEY))
             (binaries / name).chmod(0o755)
         self.set(running=OLD, selected=OLD, releases=[OLD], free=10**8, boot_id='boot', updater=True, uuid=UUID,
                  login=True, down=False, dies=False, corrupt=False, boots=None, host_key='HOSTKEY',
                  network=True, ports=['lan0'], internet='wlan0',
                  answers=[CABLE, WIFI, LINK_LOCAL], host_keys={}, wifi=MLAN0, route=ROUTE)
         self.cli = load_cli()
+        connect = socket.create_connection
+
+        def create_connection(address, timeout):
+            if address != (CABLE, 22):
+                return connect(address, timeout)
+            if CABLE not in self.state()['answers']:
+                raise TimeoutError('timed out')
+            return socket.socket()
+
         for patch in (mock.patch.dict(os.environ, FAKE=str(self.dir), HOME=str(self.dir),
                                       PATH=f'{binaries}:{os.environ["PATH"]}'),
                       mock.patch.multiple(self.cli, DEVICE=self.device, RELEASES=self.releases,
-                                          RELEASE_LIST='file:///nonexistent', BOOT_LIMIT=0.2, BOOT_POLL=0.01)):
+                                          RELEASE_LIST='file:///nonexistent', BOOT_LIMIT=0.2, BOOT_POLL=0.01),
+                      mock.patch.object(socket, 'create_connection', create_connection)):
             patch.start()
             self.addCleanup(patch.stop)
         if self.paired:
@@ -182,10 +199,10 @@ class CliTestCase(unittest.TestCase):
         lines = path.read_text().splitlines() if path.exists() else []
         return [call for call in map(json.loads, lines) if call[0] == name]
 
-    def run_cli(self, *arguments, answer=None):
+    def run_cli(self, *arguments, answers=()):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch('builtins.input', side_effect=[answer] if answer else AssertionError('asked a question')):
+                mock.patch('builtins.input', side_effect=[*answers, AssertionError('asked a question')]):
             code = self.cli.main(arguments)
         return code, out.getvalue(), err.getvalue()
 
@@ -437,7 +454,7 @@ class SetupTests(CliTestCase):
 
     def test_first_setup_then_repeat(self):
         self.set(network=False, login=False)
-        code, _, err = self.run_cli('setup', answer='y')
+        code, _, err = self.run_cli('setup', answers=['', 'y'])
         self.assertEqual((code, err), (0, ''))
         self.assertEqual(self.device.stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.device / 'known_hosts').read_text(), 'surface ssh-ed25519 HOSTKEY\n')
@@ -454,11 +471,11 @@ class SetupTests(CliTestCase):
             self.assertEqual(self.calls(program), [])
 
     def test_unconfirmed_host_key_is_not_stored(self):
-        self.assertEqual(self.run_cli('setup', answer='n')[0], 1)
+        self.assertEqual(self.run_cli('setup', answers=['n'])[0], 1)
         self.assertFalse((self.device / 'known_hosts').exists())
 
     def test_changed_host_key_is_never_replaced(self):
-        self.assertEqual(self.run_cli('setup', answer='y')[0], 0)
+        self.assertEqual(self.run_cli('setup', answers=['y'])[0], 0)
         before = self.settings()
         self.set(host_key='OTHER')
         code, _, err = self.run_cli('setup')
@@ -467,7 +484,7 @@ class SetupTests(CliTestCase):
         self.assertEqual(self.settings(), before)
 
     def test_another_boot_partition_is_refused(self):
-        self.assertEqual(self.run_cli('setup', answer='y')[0], 0)
+        self.assertEqual(self.run_cli('setup', answers=['y'])[0], 0)
         self.set(uuid='FFFF-0000')
         code, _, err = self.run_cli('setup')
         self.assertEqual(code, 1)
@@ -478,13 +495,276 @@ class SetupTests(CliTestCase):
         for ports, internet in ((['lan0', 'lan1'], 'wlan0'), (['lan0'], 'lan0')):
             with self.subTest(ports=ports):
                 self.set(network=False, ports=ports, internet=internet)
-                code, _, err = self.run_cli('setup')
+                code, _, err = self.run_cli('setup', answers=[''])
                 self.assertEqual(code, 1)
                 self.assertIn('--interface', err)
                 self.assertFalse(self.state()['network'])
+        # Naming the port chooses the cable, so only the fingerprint is asked.
         self.set(ports=['lan0', 'lan1'])
-        self.assertEqual(self.run_cli('setup', '--interface', 'lan1', answer='y')[0], 0)
+        self.assertEqual(self.run_cli('setup', '--interface', 'lan1', answers=['y'])[0], 0)
         self.assertTrue(any('lan1' in call for call in self.calls('nmcli')))
+
+
+class FakeSurface:
+    """Shows CODE and serves the pairing protocol on a local port until the window closes."""
+
+    def __init__(self, test, code=CODE, hello=None, answer=None, attempts=5):
+        self.test, self.code, self.hello, self.answer, self.attempts = test, code, hello, answer, attempts
+        self.keys, self.wrong = [], 0
+        self.listener = socket.create_server(('127.0.0.1', 0))
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+        patch = mock.patch.object(test.cli, 'PAIR_PORT', self.listener.getsockname()[1])
+        patch.start()
+        test.addCleanup(patch.stop)
+        test.addCleanup(self.close)
+
+    def close(self):
+        self.done.set()
+        with contextlib.suppress(OSError):
+            self.listener.shutdown(socket.SHUT_RDWR)
+        self.thread.join(5)
+        self.listener.close()
+
+    def serve(self):
+        while not self.done.is_set():
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            with connection, contextlib.suppress(ConnectionError):
+                connection.settimeout(5)
+                self.talk(connection)
+
+    def talk(self, connection):
+        salt = os.urandom(16).hex()
+        hello = self.hello
+        if hello is None:
+            hello = json.dumps({'v': 1, 'salt': salt, 'host': HOST}).encode() + b'\n'
+        connection.sendall(hello)
+        if not hello:
+            return
+        line = connection.makefile('rb').readline()
+        if not line:
+            return
+        request = json.loads(line)
+        secret = hashlib.scrypt(self.code.replace('-', '').encode(), salt=bytes.fromhex(salt + request['nonce']),
+                                n=2**14, r=8, p=1, dklen=32)
+
+        def tag(role):
+            fields = [role, salt, HOST, request['nonce'], request['key']]
+            return hmac.digest(secret, json.dumps(fields, separators=(',', ':')).encode(), 'sha256').hex()
+
+        if self.answer is not None:
+            answer = self.answer(request, tag)
+            connection.sendall(answer if isinstance(answer, bytes) else json.dumps(answer).encode() + b'\n')
+            if answer:
+                connection.recv(1)  # Leave the end of the conversation to the PC.
+            return
+        if request['tag'] == tag('pc'):
+            self.keys.append(request['key'])
+            self.test.set(login=True)
+            answer = {'ok': True, 'tag': tag('surface')}
+        else:
+            self.wrong += 1
+            answer = {'ok': False, 'error': 'code'}
+        if self.keys or self.wrong == self.attempts:
+            self.done.set()
+            self.listener.close()
+        connection.sendall(json.dumps(answer).encode() + b'\n')
+
+
+class WifiPairingTests(CliTestCase):
+    paired = False
+    ADDRESS = '127.0.0.1'
+
+    def setUp(self):
+        super().setUp()
+        self.set(network=False, login=False, host_key=HOST.split()[1], answers=[self.ADDRESS, LINK_LOCAL])
+
+    def settings(self):
+        return {path.name: path.read_bytes() for path in self.device.iterdir()}
+
+    def pair(self, *codes):
+        return self.run_cli('setup', answers=[self.ADDRESS, *codes])
+
+    def assert_not_paired(self):
+        self.assertEqual(set(self.settings()), {'ssh_config', 'id_ed25519', 'id_ed25519.pub'})
+        self.assertIn(f'HostName {CABLE}\n\tUser', (self.device / 'ssh_config').read_text())
+
+    def assert_pairs(self):
+        surface = FakeSurface(self)
+        code, _, err = self.pair(CODE)
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(surface.keys, [PC_KEY])
+
+    def test_a_new_pc_pairs_without_the_cable(self):
+        surface = FakeSurface(self)
+        code, out, err = self.pair(' abcd 2345 ')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('Pair a PC', out)
+        self.assertEqual(surface.keys, [PC_KEY])
+        self.assertEqual((self.device / 'known_hosts').read_text(), f'surface {HOST}\n')
+        self.assertEqual((self.device / 'device.conf').read_text(), f'BOOT_UUID={UUID}\n')
+        self.assertEqual(self.device.stat().st_mode & 0o777, 0o700)
+        self.set(answers=[LINK_LOCAL])  # A new DHCP address does not matter.
+        code, out, err = self.run_cli('status')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn(OLD, out)
+        before = self.settings()
+        code, out, err = self.run_cli('setup')
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(out.count('already in place'), 5)
+        self.assertEqual(self.settings(), before)
+        for program in ('nmcli', 'ssh-keyscan', 'ssh-copy-id'):
+            self.assertEqual(self.calls(program), [])
+
+    def test_a_silent_cable_does_not_prevent_pairing(self):
+        self.set(network=True)
+        self.assert_pairs()
+
+    def test_a_working_cable_is_used_without_asking_for_an_address(self):
+        self.set(network=True, answers=[CABLE])
+        code, out, err = self.run_cli('setup', answers=['y'])
+        self.assertEqual((code, err), (0, ''))
+        self.assertNotIn('Pair a PC', out)
+
+    def test_an_address_or_code_with_a_typing_error_is_asked_again(self):
+        surface = FakeSurface(self)
+        code, _, err = self.run_cli('setup', answers=['surface', '-oProxyCommand=x', self.ADDRESS, '', 'ABCD-234O', CODE])
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(surface.wrong, 0)
+
+    def test_wrong_code_then_right_code(self):
+        surface = FakeSurface(self)
+        code, out, err = self.pair('ABCD-2346', CODE)
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('code is wrong', out)
+        self.assertEqual((surface.wrong, surface.keys), (1, [PC_KEY]))
+
+    def test_the_surface_closes_the_window_after_wrong_codes(self):
+        FakeSurface(self, attempts=2)
+        code, _, err = self.pair('ABCD-2346', 'ABCD-2347', CODE)
+        self.assertEqual(code, 1)
+        self.assertIn('not waiting for a PC', err)
+        self.assert_not_paired()
+        self.assert_pairs()
+
+    def test_closed_window_or_unreachable_address(self):
+        FakeSurface(self).close()
+        code, _, err = self.pair(CODE)
+        self.assertEqual(code, 1)
+        self.assertIn('not waiting for a PC', err)
+        self.assert_not_paired()
+        with mock.patch.object(socket, 'create_connection', side_effect=OSError(113, 'No route to host')):
+            code, _, err = self.pair(CODE)
+        self.assertEqual(code, 1)
+        self.assertIn('Cannot connect to 127.0.0.1: No route to host', err)
+        self.assert_not_paired()
+
+    def test_a_device_that_does_not_know_the_code_is_refused(self):
+        for name, answer in (('own code', lambda request, tag: {'ok': True, 'tag': tag('surface')}),
+                             ('reflection', lambda request, tag: {'ok': True, 'tag': request['tag']})):
+            with self.subTest(name):
+                FakeSurface(self, code='ZZZZ-ZZZZ', answer=answer)
+                code, _, err = self.pair(CODE)
+                self.assertEqual(code, 1)
+                self.assertIn('not your Surface', err)
+                self.assert_not_paired()
+        self.assertEqual(self.calls('ssh'), [])
+        self.assert_pairs()
+
+    def test_the_surface_could_not_save(self):
+        FakeSurface(self, answer=lambda request, tag: {'ok': False, 'error': 'save'})
+        code, _, err = self.pair(CODE)
+        self.assertEqual(code, 1)
+        self.assertIn('could not save', err)
+        self.assert_not_paired()
+
+    def test_bad_first_line_is_refused(self):
+        def hello(**changes):
+            return json.dumps({'v': 1, 'salt': '0' * 32, 'host': HOST} | changes).encode() + b'\n'
+        for line in (b'\n', b'\xff\n', b'[]\n', b'{}\n', b'[' * 4000 + b'\n', b'x' * 5000, hello() + hello(),
+                     hello(pad='x' * 5000), hello(v=2), hello(salt=5), hello(salt='0' * 31), hello(salt='0' * 32 + '\n'),
+                     hello(host=None), hello(host=HOST + ' comment'), hello(host=HOST + f'\nsurface {OTHER_HOST}'),
+                     hello(host=HOST[:-4]), hello(host=HOST.replace('ssh-ed25519', 'ssh-rsa')),
+                     hello(host=HOST.replace('AAAAC3', 'AAAAB3')), hello(host='@cert-authority * ' + HOST)):
+            with self.subTest(line=line[:120]):
+                FakeSurface(self, hello=line)
+                code, _, err = self.pair(CODE)
+                self.assertEqual(code, 1)
+                self.assertIn('not valid', err)
+                self.assert_not_paired()
+
+    def test_bad_answer_is_refused(self):
+        for answer in (b'garbage\n', b'x' * 5000, {}, {'ok': 1}, {'ok': True}, {'ok': True, 'tag': None},
+                       {'ok': True, 'tag': '\u00e9' * 64}, {'ok': False}, {'ok': False, 'error': ['code']}):
+            with self.subTest(answer=answer):
+                FakeSurface(self, answer=lambda request, tag: answer)
+                code, _, err = self.pair(CODE)
+                self.assertEqual(code, 1)
+                self.assertIn('not valid', err)
+                self.assert_not_paired()
+
+    def test_missing_answers_end_the_setup(self):
+        for changes, reason in (({'hello': b''}, 'not waiting for a PC'),
+                                ({'answer': lambda request, tag: b''}, 'not waiting for a PC'),
+                                ({'hello': b'{"v":1'}, 'timed out'),
+                                ({'answer': lambda request, tag: b'{"ok"'}, 'timed out')):
+            with self.subTest(changes=changes), mock.patch.object(self.cli, 'PAIR_LIMIT', 0.5):
+                FakeSurface(self, **changes)
+                code, _, err = self.pair(CODE)
+                self.assertEqual(code, 1)
+                self.assertIn(reason, err)
+                self.assert_not_paired()
+
+    def test_a_slow_drip_does_not_extend_the_wait(self):
+        surface = FakeSurface(self)
+
+        def drip(connection):
+            while not surface.done.wait(0.05):
+                connection.sendall(b' ')
+        surface.talk = drip
+        with mock.patch.object(self.cli, 'PAIR_LIMIT', 0.3):
+            code, _, err = self.pair(CODE)
+        self.assertEqual(code, 1)
+        self.assertIn('timed out', err)
+
+    def test_a_failure_after_the_exchange_does_not_leave_half_a_pairing(self):
+        good = {'answers': [self.ADDRESS, LINK_LOCAL], 'host_keys': {}, 'uuid': UUID}
+        for changes, reason in (({'answers': [self.ADDRESS]}, 'isolation'),
+                                ({'host_keys': {self.ADDRESS: 'OTHER'}}, 'host key is different'),
+                                ({'uuid': ''}, 'boot partition')):
+            with self.subTest(changes=changes):
+                self.set(**good | changes)
+                FakeSurface(self)
+                code, _, err = self.pair(CODE)
+                self.assertEqual(code, 1)
+                self.assertIn(reason, err)
+                self.assert_not_paired()
+        self.set(**good)
+        self.assert_pairs()
+        self.assertEqual(self.calls('nmcli'), [])
+
+    def test_a_stored_host_key_is_never_replaced(self):
+        self.assert_pairs()
+        before = self.settings()
+        self.set(host_key=OTHER_HOST.split()[1])
+        code, _, err = self.run_cli('setup')
+        self.assertEqual(code, 1)
+        self.assertIn('host key is different', err)
+        self.assertEqual(self.settings(), before)
+
+    def test_a_host_key_stored_by_another_setup_meanwhile_is_kept(self):
+        other = f'surface {OTHER_HOST}\n'
+
+        def answer(request, tag):
+            (self.device / 'known_hosts').write_text(other)
+            return {'ok': True, 'tag': tag('surface')}
+        FakeSurface(self, answer=answer)
+        self.assertEqual(self.pair(CODE)[0], 1)
+        self.assertEqual((self.device / 'known_hosts').read_text(), other)
 
 
 class WifiTests(CliTestCase):

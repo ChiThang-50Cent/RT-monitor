@@ -2,7 +2,8 @@
 """Cut the power after every single disk write of a network update, on a small FAT image.
 
 For each cut: the selected release must be complete, and after the repair that the initramfs does,
-the same update must succeed without losing space. Needs Docker and the kernel module dm-log-writes.
+the same update must succeed without losing space. The same goes for the saved files of surface-setup,
+which must have the old or the new content. Needs Docker and the kernel module dm-log-writes.
 Usage: check_update_power_cut.py
 """
 import hashlib
@@ -31,14 +32,15 @@ LOG_MAGIC = 0x6a736677736872
 LOG_DISCARD = 4
 
 
-def load_updater():
-    loader = importlib.machinery.SourceFileLoader('surface_update', str(ROOT / 'appliance/overlay/usr/sbin/surface-update'))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader('surface_update', loader))
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), str(ROOT / 'appliance/overlay/usr/sbin' / name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module
 
 
-update = load_updater()
+update = load('surface-update')
+setup = load('surface-setup')
 
 
 def sha(data):
@@ -58,6 +60,8 @@ def umount():
 
 
 class Update:
+    repair_can_undo = False
+
     def __init__(self, repeated):
         sizes = dict(zip(update.PAYLOAD, (300_000, 6_000_000, 40_000, 1_500_000)))
         self.data = {release: {name: random.randbytes(size) for name, size in sizes.items()} for release in (RUNNING, OLD, NEW)}
@@ -145,7 +149,8 @@ class Update:
             subprocess.run(['fsck.fat', '-a', device], stdout=subprocess.DEVNULL)
             mount(device)
             try:
-                assert self.selected() == release, 'the repair damaged the selected release'
+                repaired = self.selected()
+                assert repaired == release or self.repair_can_undo, 'the repair damaged the selected release'
                 free = self.install(NEW)['free']
                 assert self.selected() == NEW
                 assert self.other_files() == self.others, 'other files changed'
@@ -154,14 +159,46 @@ class Update:
                 umount()
         finally:
             run('losetup', '-d', device)
-        return release
+        return repaired
+
+
+class Save(Update):
+    """surface-setup replaces a saved file, with a longer or a shorter one."""
+
+    # NAME.new can be readable before its cluster chain is on the disk. The repair then empties it, and the old
+    # content counts again. That is a complete answer, and nothing on the Surface reads the file before the repair.
+    repair_can_undo = True
+
+    def __init__(self, sizes):
+        self.path = MNT / 'appliance/identity/authorized_keys'
+        self.content = {release: random.randbytes(size // 2).hex().encode() + b'\n'
+                        for release, size in zip((RUNNING, NEW), sizes)}
+        super().__init__(False)
+        mount(self.start, 'loop')
+        self.path.write_bytes(self.content[RUNNING])
+        umount()
+
+    def install(self, release):
+        for salvaged in MNT.glob('FSCK*.REC'):
+            salvaged.unlink()  # The next update does this on the Surface.
+        setup.save(self.path, self.content[release])
+        return {'free': update.space(MNT)[0]}
+
+    def other_files(self):
+        return {path: value for path, value in super().other_files().items() if not path.startswith(str(self.path))}
+
+    def selected(self):
+        assert super().selected() == RUNNING
+        found = setup.wifi.read_saved(self.path)
+        return next(release for release, content in self.content.items() if content == found)
 
 
 def main():
     random.seed(1)
     failures = 0
-    for repeated in (False, True):
-        case = Update(repeated)
+    for name, kind, argument in (('first update', Update, False), ('repeated update', Update, True),
+                                 ('longer file', Save, (100, 3000)), ('shorter file', Save, (3000, 100))):
+        case = kind(argument)
         writes = case.record()
         disk = bytearray(case.start.read_bytes())
         started = []
@@ -169,11 +206,11 @@ def main():
             disk[offset:offset + len(data)] = data
             try:
                 started.append(case.recover(disk))
-            except (AssertionError, OSError, ValueError) as error:
+            except (AssertionError, OSError, ValueError, StopIteration) as error:
                 failures += 1
                 print(f'FAIL cut after write {number}: {error!r}')
         assert started and started[-1] == NEW
-        print(f'{"repeated" if repeated else "first"} update: {len(writes)} cuts, the new release started after {started.count(NEW)}')
+        print(f'{name}: {len(writes)} cuts, the new content was in use after {started.count(NEW)}')
     print('result:', 'FAIL' if failures else 'PASS')
     return bool(failures)
 

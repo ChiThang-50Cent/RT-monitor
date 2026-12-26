@@ -55,9 +55,40 @@ The check verifies that stale state is cleared, `10.42.0.2/24` and the default r
 
 A loose contact can make the adapter disconnect and reappear several times in a row. After that, the Surface's USB controller can stop detecting the adapter at all, and replugging the cable or the adapter does not help. On the idle screen, tap **Reset USB adapter** twice. In the observed case the adapter reappeared within 2 seconds and the stream resumed within 5 seconds. If it does not recover, use **Restart Surface**.
 
+## Choose a Wi-Fi network
+
+1. Tap **Wi-Fi** on the idle screen of the Surface.
+2. Tap your network and enter its password.
+
+The Surface saves the network after it joined and received an address. If that fails, it says why and goes back to the earlier network. It supports WPA and WPA2 with a password. It lists other networks but cannot join them.
+
+Anyone who can touch the lit idle screen can do this. The saved key is on the boot partition without encryption.
+
+## Connect a new PC without a cable
+
+The Surface must already be in a Wi-Fi network, and the PC must be in the same local network.
+
+1. On the PC, install the tools and clone the repository as in [Before you start](install.md#before-you-start).
+2. On the Surface, tap **Pair a PC**. It shows an address and a code for 5 minutes.
+3. On the PC, run the setup and enter both:
+
+	```sh
+	./surface setup
+	```
+
+4. [Start the second monitor](install.md#9-start-the-second-monitor).
+
+The Surface shows one PC at a time. If an earlier PC is on, its picture covers the idle screen. Stop the display there first:
+
+```sh
+systemctl --user disable --now surface-display.service
+```
+
+The code proves to each side that it has the key of the other one, so another device in the network cannot take its place. It works once, and five wrong codes close the window. A paired PC has the same rights as the first one, including updates.
+
 ## Use the display over Wi-Fi
 
-Every current build contains the Wi-Fi service. To use it, [put its configuration](install.md#set-up-wi-fi) on the boot partition. The WPA-PSK helper does not retrieve saved host passwords. Missing credentials leave Wi-Fi disabled.
+A PC that you paired with a code already uses Wi-Fi. For a PC that you paired over the cable:
 
 1. Connect the PC to the same local network as the Surface.
 2. With the ethernet cable connected, run:
@@ -66,7 +97,7 @@ Every current build contains the Wi-Fi service. To use it, [put its configuratio
 	./surface setup
 	```
 
-	Without the cable, read the Wi-Fi address from the idle screen and give it to a PC that is already paired:
+	Without the cable, read the Wi-Fi address from the idle screen and give it to the PC:
 
 	```sh
 	./surface setup --wifi ADDRESS
@@ -92,7 +123,7 @@ rc-service surface-wifi restart
 rc-service surface-wifi stop
 ```
 
-Restart reloads the boot configuration. Stop terminates and reaps both clients, removes runtime credentials, and clears only `mlan0`. A missing or invalid source file disables Wi-Fi until restart. Parser and DHCP output stays in root-only `/run/surface-wifi/diagnostics.log` and can contain sensitive information. Do not publish that log or dump the configuration. Kernel diagnostics may require the root console too.
+Restart reloads the boot configuration. Stop terminates and reaps both clients, removes runtime credentials, and clears only `mlan0`. With a missing or invalid source file, the Surface scans but joins nothing until you choose a network. Parser and DHCP output stays in root-only `/run/surface-wifi/diagnostics.log` and can contain sensitive information. Do not publish that log or dump the configuration. Kernel diagnostics may require the root console too.
 
 Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA association, a DHCP lease, and strict-key SSH with USB Ethernet unplugged. Not tested there: recovery after the access point disappears, wrong credentials, and repeated service restarts. The current build has an older Wi-Fi firmware package; with it, association, a DHCP lease, and strict-key SSH over Wi-Fi also work (December 2026).
 
@@ -102,9 +133,10 @@ When no PC is connected, the appliance shows **Surface RT display** and one stat
 
 | Status line | Meaning |
 | --- | --- |
-| `No network adapter. Plug the USB ethernet adapter into the Surface.` | The Surface has no `eth0`. The display can still start over Wi-Fi. |
-| `No network link. Connect the ethernet cable to the PC.` | The adapter is present but has no link. |
-| `Waiting for the PC (10.42.0.1) to connect.` | The link is up and the sender has not connected yet. |
+| `Waiting for the PC (10.42.0.1) to connect.` | The cable link is up and the sender has not connected yet. |
+| `Ready on Wi-Fi at ADDRESS. To use a new PC, tap Pair a PC.` | There is no cable link. A paired PC can connect over Wi-Fi. |
+| `No network link. Tap Wi-Fi, or connect the ethernet cable to the PC.` | The adapter is present but has no link, and Wi-Fi has no address. |
+| `No network. Tap Wi-Fi, or plug the USB ethernet adapter into the Surface.` | The Surface has no `eth0`, and Wi-Fi has no address. |
 
 The idle panel blanks after 60 seconds. An admitted receiver wakes automatic idle blanking. A screen that you turned off with a short Power press stays off across frames and receiver reconnects.
 
@@ -117,7 +149,7 @@ Below the status line, the idle screen lists diagnostics, refreshed every second
 
 When the connection is lost, take a photo of this screen before you recover. It records the state that the PC cannot see.
 
-Three touch buttons sit at the bottom: **Restart network** (takes `eth0` down and up), **Reset USB adapter** (rebinds the USB controller that carries the adapter), and **Restart Surface**. Tap a button once, then tap it again within 5 seconds to run it. The result appears under the diagnostics.
+Five touch buttons sit at the bottom. **Wi-Fi** and **Pair a PC** open [their](#choose-a-wi-fi-network) [screens](#connect-a-new-pc-without-a-cable) at once. The other three are for recovery: **Restart network** (takes `eth0` down and up), **Reset USB adapter** (rebinds the USB controller that carries the adapter), and **Restart Surface**. Tap a recovery button once, then tap it again within 5 seconds to run it. The result appears under the diagnostics.
 
 Touch works only while the lit idle screen is showing. It does nothing during streaming, during the shutdown confirmation, or after you turned the screen off with Power. A tap on a blanked idle screen only wakes it.
 

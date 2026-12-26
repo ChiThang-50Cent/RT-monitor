@@ -17,7 +17,7 @@ State on 2026-12-24, before network updates:
 | Init | OpenRC + eudev, Alpine's default | The packages are built for it. No logind, no session manager. The receiver needs neither. |
 | Rootfs | A full `rootfs.squashfs`, or one checked `extension.squashfs` above frozen base `6258b2a5368a`, with a tmpfs writable layer | A full release needs nothing else on the boot partition, so it is the way forward. The extension is small, but its base and Alpine edge packages cannot be rebuilt. All lower layers are read-only. No recursive release inheritance or p2 writes. |
 | Kernel | Pinned tarball `bfffc6d` plus the patch. Config identical to the running kernel. VDE stays `=m`, enabled with `tegra_vde.skip_capture_cache_sync=1` on the cmdline. | The smallest delta from the proven kernel. In-tree modules are signed by the same build, so there is no taint. |
-| Identity | The user-run installer copies the ed25519 SSH host key and `authorized_keys` of Nura once into `p1:/appliance/identity/`. | The pinned host key keeps working. The appliance never generates keys, and no release contains one. |
+| Identity | The user-run installer copies the ed25519 SSH host key and `authorized_keys` of Nura once into `p1:/appliance/identity/`. Pairing on the screen adds the key of another PC. | The pinned host key keeps working. The appliance never generates keys, and no release contains one. See [Setup on the screen](#setup-on-the-screen). |
 | Kernel signature | `build.sh` signs each release's `zImage-efi` with a new key that is then thrown away. The release ID does not cover the signature. | The BootShim loads a kernel itself only after the firmware refuses it as a security violation. An unsigned kernel fails as an invalid file instead. The key needs no trust. |
 | Boot selection | RAM U-Boot uses the extlinux `DEFAULT`; internal EFI uses its generated `startup.nsh` and namespaced payloads | `surface-boot-select` does not change EFI startup. PC UMS backup and restore cover overwritten EFI files separately. |
 | Updates | The PC sends a release to `surface-update` over SSH. The Surface keeps the running release and the new one. | See [Network updates](#network-updates). |
@@ -47,7 +47,7 @@ Device p1 (FAT; its UUID is `BOOT_UUID` in the PC's `device/device.conf`):
   /vmlinuz /initramfs /dtbs/...          Nura, untouched
   /extlinux/extlinux.conf                Nura label + one label per release
   /appliance/<id>/...                    release files
-  /appliance/identity/                   ssh_host_*_key{,.pub}, authorized_keys
+  /appliance/identity/                   ssh_host_*_key{,.pub}, authorized_keys, wpa_supplicant.conf
   /appliance/<efi-id>/rootfs.squashfs    full EFI bundle: the complete root filesystem
   /appliance/<id>/command                the kernel line that starts this release (EFI only)
   /appliance/<efi-id>/extension.squashfs extension bundle: checked extension above the frozen base
@@ -82,7 +82,7 @@ The fallback path through the embedded shell has not run on hardware.
 
 ### Idle-screen recovery
 
-`surface-idle` reads the panel touchscreen directly from evdev. Xorg has no input driver. On the lit idle screen, short still taps operate three buttons. Each button needs a second tap within 5 s:
+`surface-idle` reads the panel touchscreen directly from evdev. Xorg has no input driver. On the lit idle screen, short still taps operate five buttons. **Wi-Fi** and **Pair a PC** open the screens of [Setup on the screen](#setup-on-the-screen). The other three each need a second tap within 5 s:
 - **Restart network** runs `doas surface-net-recover restart-eth0`;
 - **Reset USB adapter** runs `doas surface-net-recover reset-usb`, which rebinds `7d000000.usb` on `tegra-usb`;
 - **Restart Surface** runs `doas surface-update restart`, see [Network updates](#network-updates).
@@ -92,6 +92,16 @@ The fallback path through the embedded shell has not run on hardware.
 The screen also lists the USB devices, the `eth0` counters, the PC's ARP state, the Wi-Fi address, and the time since the last picture. The ARP state comes from `ip neigh`. An empty UDP datagram nudges an unconfirmed entry, so the line can lag a newly silent PC by up to about a minute. These diagnostics are not refreshed while a receiver presents.
 
 Rapid repeated USB disconnects have been observed to leave the controller unable to enumerate the adapter again (`docs/agent-history/SF-012/`). Replugging does not recover it; **Reset USB adapter** does.
+
+### Setup on the screen
+
+A PC without an ethernet cable needs two things from the Surface's screen: a Wi-Fi network and a way to trust the PC. `surface_setup_ui.py` draws the screens as `user`. `surface-setup scan|join|pair` does the work as root and prints one JSON line per state. `join` and `pair` end when their stdin closes, so a crashed screen leaves no open port.
+
+**Joining.** `surface-setup join` moves the running `wpa_supplicant` to the new network through its control socket, so the key appears in no process argument. It saves the network only after association and a new DHCP address. Until then `/run/surface-setup.lock` is not empty. If the join ends in any other way, `surface-wifi` sees that and starts again from the saved file.
+
+**Pairing.** The Surface shows an 8-character code and listens on TCP 24728 of its Wi-Fi address for 5 minutes. Both sides derive a key from the code with scrypt and prove it with an HMAC over both SSH public keys. An attacker in the same network can neither add its own key nor give the PC a false host key without the code. The scrypt salt contains random bytes from both sides, so nobody can compute the keys of all codes in advance. Five wrong codes close the window. A password login would have been simpler, but the PC could not check the host key with it.
+
+**Saving.** FAT has no safe rename. `surface-setup` writes `NAME.new` with a last line that has the SHA-256 of the rest, then overwrites `NAME`, then deletes `NAME.new`. Readers use `NAME.new` if its hash matches, else `NAME`. A power cut therefore leaves the old or the new content. `tests/check_update_power_cut.py` cuts the power after every disk write of a save. Delete `NAME.new` when you replace `NAME` by hand. Older releases read the same `NAME` files.
 
 ### Network updates
 

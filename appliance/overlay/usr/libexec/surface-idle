@@ -14,6 +14,10 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from surface_setup_ui import (Button, Networks, SetupScreens, StartPairing, Text,  # noqa: E402
+                              button_at, button_rects)
+
 BLANK_S = 60
 HOLD_S = 3.0
 COUNTDOWN_S = 30.0
@@ -22,6 +26,7 @@ SOCKET_PATH = '/run/user/10000/surface-power.sock'
 INPUT_EVENT = struct.Struct('llHHi')
 KEY_POWER = 116
 BTN_TOUCH = 330
+ABS_MT_SLOT, ABS_MT_X, ABS_MT_Y, ABS_MT_TRACKING_ID = 47, 53, 54, 57
 TAP_S = 1.0
 TAP_TRAVEL = 0.03
 CONFIRM_S = 5.0
@@ -34,6 +39,11 @@ PC_ANSWERS = {'REACHABLE': 'answers', 'FAILED': 'does not answer', 'INCOMPLETE':
               'STALE': 'checking...', 'DELAY': 'checking...', 'PROBE': 'checking...'}
 ACTIONS = (('restart-eth0', 'Restart network'), ('reset-usb', 'Reset USB adapter'),
            ('restart', 'Restart Surface'))
+SETUP_ACTIONS = (('Wi-Fi', Networks()), ('Pair a PC', StartPairing()))
+FONT = '-misc-fixed-medium-r-normal--{}-iso8859-1'
+FONTS = {120: (FONT.format('120-0-75-75-c-0'),), 60: (FONT.format('60-0-75-75-c-0'),),
+         40: (FONT.format('40-0-75-75-c-0'),),
+         20: (FONT.format('20-200-75-75-c-100'), '10x20', '9x15', 'fixed')}
 
 
 class ScreenIntent(Enum):
@@ -251,16 +261,24 @@ class PowerInput:
 
 
 class TouchInput:
-    """Single-finger taps from the panel touchscreen, as fractions of the panel size."""
+    """Taps from the panel touchscreen, as fractions of the panel size.
 
-    def __init__(self, fd, x_range, y_range):
+    With multi-touch slots each finger taps by itself: the single-touch events of overlapping
+    fingers look like one long swipe. A new finger completes the taps of the fingers still down,
+    so quick typing keeps its order.
+    """
+
+    def __init__(self, fd, x_range, y_range, slots=0):
         self.fd = fd
         self.ranges = (x_range, y_range)
+        self.slots = slots
+        self.axes = (ABS_MT_X, ABS_MT_Y) if slots else (0, 1)
+        self.slot = 0
+        self.positions = [[None, None] for _ in range(slots or 1)]
         self.buffer = bytearray()
         self.dropped = False
-        self.position = [None, None]
-        self.change = None
-        self.press = None
+        self.changes = {}  # slot: whether the finger went down in this frame
+        self.presses = {}  # slot: (time, x, y) where the finger went down
 
     @classmethod
     def discover(cls):
@@ -280,20 +298,45 @@ class TouchInput:
             if len(matches) != 1:
                 raise RuntimeError(f'expected one direct touchscreen, found {len(matches)}')
             fd = matches[0]
-            ranges = [struct.unpack('6i', ioctl_bytes(fd, 0x40 + axis, 24))[1:3] for axis in (0, 1)]
+            axes = ioctl_bytes(fd, 0x23, 8)
+            multi = all(bit_set(axes, axis) for axis in (ABS_MT_SLOT, ABS_MT_X, ABS_MT_Y, ABS_MT_TRACKING_ID))
+            slots = struct.unpack('6i', ioctl_bytes(fd, 0x40 + ABS_MT_SLOT, 24))[2] + 1 if multi else 0
+            ranges = [struct.unpack('6i', ioctl_bytes(fd, 0x40 + axis, 24))[1:3]
+                      for axis in ((ABS_MT_X, ABS_MT_Y) if multi else (0, 1))]
             if any(high <= low for low, high in ranges):
                 raise ValueError('invalid touchscreen axis range')
             fcntl.ioctl(fd, (1 << 30) | (4 << 16) | (ord('E') << 8) | 0xa0,
                         struct.pack('i', time.CLOCK_MONOTONIC))
-            return cls(fd, *ranges)
+            device = cls(fd, *ranges, slots)
+            if multi:
+                device.read_slots()
+            return device
         except Exception:
             for fd in matches:
                 os.close(fd)
             raise
 
+    def read_slots(self):
+        """Load the kernel's slot state; it does not repeat values that stay the same."""
+        for axis, code in enumerate(self.axes):
+            values = bytearray(struct.pack('I', code) + bytes(4 * self.slots))
+            fcntl.ioctl(self.fd, ioc_read(0x0a, len(values)), values, True)
+            for slot, value in enumerate(struct.unpack_from(f'{self.slots}i', values, 4)):
+                self.positions[slot][axis] = value
+        self.slot = struct.unpack('6i', ioctl_bytes(self.fd, 0x40 + ABS_MT_SLOT, 24))[0]
+
     def scale(self, axis, value):
         low, high = self.ranges[axis]
         return min(1.0, max(0.0, (value - low) / (high - low)))
+
+    def finish(self, slot, at):
+        """End a press and return its tap, if it was short and still."""
+        if slot not in self.presses:
+            return []
+        started, x0, y0 = self.presses.pop(slot)
+        x, y = (self.scale(axis, self.positions[slot][axis]) for axis in (0, 1))
+        still = abs(x - x0) <= TAP_TRAVEL and abs(y - y0) <= TAP_TRAVEL
+        return [(x, y, at)] if at - started <= TAP_S and still else []
 
     def decode(self, chunk):
         self.buffer.extend(chunk)
@@ -303,25 +346,29 @@ class TouchInput:
             del self.buffer[:INPUT_EVENT.size]
             at = seconds + micros / 1000000
             if kind == 0 and code == 3:
-                self.dropped, self.change, self.press = True, None, None
+                self.dropped = True
+                self.changes.clear()
+                self.presses.clear()
             elif self.dropped:
                 if kind == 0 and code == 0:
                     self.dropped = False
-            elif kind == 3 and code in (0, 1):
-                self.position[code] = value
-            elif kind == 1 and code == BTN_TOUCH:
-                self.change = value
+                    if self.slots:
+                        self.read_slots()
+            elif kind == 3 and code == ABS_MT_SLOT and self.slots:
+                self.slot = value
+            elif kind == 3 and code in self.axes:
+                self.positions[self.slot][self.axes.index(code)] = value
+            elif kind == 3 and code == ABS_MT_TRACKING_ID and self.slots:
+                self.changes[self.slot] = value >= 0
+            elif kind == 1 and code == BTN_TOUCH and not self.slots:
+                self.changes[0] = value == 1
             elif kind == 0 and code == 0:
-                x, y = self.position
-                if self.change == 1 and x is not None and y is not None:
-                    self.press = (at, self.scale(0, x), self.scale(1, y))
-                elif self.change == 0 and self.press is not None:
-                    started, x0, y0 = self.press
-                    self.press = None
-                    x, y = self.scale(0, x), self.scale(1, y)
-                    if at - started <= TAP_S and abs(x - x0) <= TAP_TRAVEL and abs(y - y0) <= TAP_TRAVEL:
-                        taps.append((x, y, at))
-                self.change = None
+                for slot, down in self.changes.items():
+                    for finger in tuple(self.presses) if down else (slot,):
+                        taps.extend(self.finish(finger, at))
+                    if down and None not in self.positions[slot]:
+                        self.presses[slot] = (at, *(self.scale(axis, self.positions[slot][axis]) for axis in (0, 1)))
+                self.changes.clear()
         return taps
 
     def drain(self):
@@ -397,21 +444,10 @@ def update_notice(path=UPDATE_NOTICE):
     return None
 
 
-def button_rects(width, height, count):
-    """Return (x, y, w, h) for count equal buttons along the bottom of the panel."""
-    if not count:
-        return []
-    gap, button_h = 24, 80
-    button_w = (width - gap * (count + 1)) // count
-    y = height - gap - button_h
-    return [(gap + index * (button_w + gap), y, button_w, button_h) for index in range(count)]
-
-
-def button_at(rects, x, y):
-    for index, (left, top, w, h) in enumerate(rects):
-        if left <= x < left + w and top <= y < top + h:
-            return index
-    return None
+def idle_rects(width, height):
+    """Return the setup buttons above the recovery buttons."""
+    recovery = button_rects(width, height, len(ACTIONS))
+    return button_rects(width, recovery[0][1], len(SETUP_ACTIONS)) + recovery
 
 
 def interface_address(name):
@@ -626,8 +662,17 @@ class XEvent(C.Union):
     _fields_ = [('type', C.c_int), ('pad', C.c_long * 24)]
 
 
-class FontHead(C.Structure):
-    _fields_ = [('ext_data', C.c_void_p), ('fid', C.c_ulong)]
+class FontStruct(C.Structure):
+    _fields_ = [('ext_data', C.c_void_p), ('fid', C.c_ulong), ('direction', C.c_uint),
+                ('range', C.c_uint * 4), ('all_chars_exist', C.c_int), ('default_char', C.c_uint),
+                ('n_properties', C.c_int), ('properties', C.c_void_p), ('min_bounds', C.c_short * 6),
+                ('max_bounds', C.c_short * 6), ('per_char', C.c_void_p), ('ascent', C.c_int),
+                ('descent', C.c_int)]
+
+
+class Color(C.Structure):
+    _fields_ = [('pixel', C.c_ulong), ('red', C.c_ushort), ('green', C.c_ushort), ('blue', C.c_ushort),
+                ('flags', C.c_char), ('pad', C.c_char)]
 
 
 class SetWindowAttributes(C.Structure):
@@ -652,15 +697,17 @@ class WindowAttributes(C.Structure):
                 ('override_redirect', C.c_int), ('screen', C.c_void_p)]
 
 
-def network_status():
-    net = Path('/sys/class/net/eth0')
+def network_status(net=Path('/sys/class/net/eth0'), address=interface_address):
     try:
         if (net / 'carrier').read_text().strip() == '1':
             return 'Waiting for the PC (10.42.0.1) to connect.'
     except OSError:
         pass
-    return ('No network link. Connect the ethernet cable to the PC.' if net.exists()
-            else 'No network adapter. Plug the USB ethernet adapter into the Surface.')
+    wifi = address('mlan0')
+    if wifi:
+        return f'Ready on Wi-Fi at {wifi}. To use a new PC, tap Pair a PC.'
+    return ('No network link. Tap Wi-Fi, or connect the ethernet cable to the PC.' if net.exists()
+            else 'No network. Tap Wi-Fi, or plug the USB ethernet adapter into the Surface.')
 
 
 class Renderer:
@@ -668,7 +715,8 @@ class Renderer:
         self.x = C.CDLL('libX11.so.6')
         self.display = None
         self.window = self.pixmap = 0
-        self.gc = self.font = None
+        self.gc = None
+        self.fonts = {}
         p, u = C.c_void_p, C.c_ulong
         for name, args, result in (
             ('XOpenDisplay', [C.c_char_p], p), ('XDefaultScreen', [p], C.c_int),
@@ -681,6 +729,7 @@ class Renderer:
             ('XCreateGC', [p, u, u, p], p), ('XSetForeground', [p, p, u], C.c_int),
             ('XLoadQueryFont', [p, C.c_char_p], p), ('XSetFont', [p, p, u], C.c_int),
             ('XTextWidth', [p, C.c_char_p, C.c_int], C.c_int), ('XMapRaised', [p, u], C.c_int),
+            ('XDefaultColormap', [p, C.c_int], u), ('XAllocColor', [p, u, C.POINTER(Color)], C.c_int),
             ('XLowerWindow', [p, u], C.c_int), ('XRaiseWindow', [p, u], C.c_int),
             ('XClearWindow', [p, u], C.c_int),
             ('XDrawString', [p, u, p, C.c_int, C.c_int, C.c_char_p, C.c_int], C.c_int),
@@ -720,17 +769,11 @@ class Renderer:
                 raise RuntimeError('cannot create Power back buffer')
             self.black, self.white = black, self.x.XWhitePixel(self.display, scr)
             self.gc = self.x.XCreateGC(self.display, self.window, 0, None)
-            self.x.XSetForeground(self.display, self.gc, self.white)
-            for name in (b'10x20', b'9x15', b'fixed'):
-                self.font = self.x.XLoadQueryFont(self.display, name)
-                if self.font:
-                    break
-            if not self.font:
-                raise RuntimeError('no X11 text font available')
-            self.x.XSetFont(self.display, self.gc, FontHead.from_address(self.font).fid)
+            gray = Color(red=0x7000, green=0x7000, blue=0x7000)
+            self.gray = (gray.pixel if self.x.XAllocColor(
+                self.display, self.x.XDefaultColormap(self.display, scr), C.byref(gray)) else self.white)
             self.x.XMapRaised(self.display, self.window)
-            self.lines = None
-            self.buttons = ()
+            self.items = None
             self.details = ()
             self.labels = ()
             self.draw_idle()
@@ -741,55 +784,96 @@ class Renderer:
     def fileno(self):
         return self.x.XConnectionNumber(self.display)
 
-    def text(self, line, x, y):
-        text = line.encode('ascii', 'replace')
-        if x is None:
-            x = max(0, (self.width - self.x.XTextWidth(self.font, text, len(text))) // 2)
-        self.x.XDrawString(self.display, self.pixmap, self.gc, x, y, text, len(text))
+    def font(self, size):
+        """Load a font at first use, or fall back to the next smaller size."""
+        if size not in self.fonts:
+            loaded = next(filter(None, (self.x.XLoadQueryFont(self.display, name.encode())
+                                        for name in FONTS[size])), None)
+            smaller = [other for other in FONTS if other < size]
+            if not loaded and not smaller:
+                raise RuntimeError('no X11 text font available')
+            self.fonts[size] = loaded or self.font(max(smaller))
+        return self.fonts[size]
+
+    def fit(self, text, size, width, tail):
+        """Return (font, text, width) at the largest size that fits; shorten only at the smallest."""
+        text = text.encode('latin-1', 'replace')
+        for size in sorted((other for other in FONTS if other <= size), reverse=True):
+            font = self.font(size)
+            used = self.x.XTextWidth(font, text, len(text))
+            if used <= width:
+                return font, text, used
+        cut = text
+        while cut and used > width:
+            cut = cut[1:] if tail else cut[:-1]
+            text = b'...' + cut if tail else cut + b'...'
+            used = self.x.XTextWidth(font, text, len(text))
+        return font, text, used
+
+    def draw_text(self, item, color):
+        left, top, w, h = item.rect
+        font, text, used = self.fit(item.text, item.size, w, item.tail)
+        info = FontStruct.from_address(font)
+        self.x.XSetForeground(self.display, self.gc, color)
+        self.x.XSetFont(self.display, self.gc, info.fid)
+        self.x.XDrawString(self.display, self.pixmap, self.gc,
+                           left if item.align == 'left' else left + (w - used) // 2,
+                           top + (h + info.ascent - info.descent) // 2, text, len(text))
+
+    def draw_item(self, item):
+        if isinstance(item, Text):
+            self.draw_text(item, self.gray if item.dim else self.white)
+            return
+        button = isinstance(item, Button)
+        dim, filled = (not item.enabled, item.primary) if button else (item.dim, item.filled)
+        color = self.gray if dim else self.white
+        self.x.XSetForeground(self.display, self.gc, color)
+        (self.x.XFillRectangle if filled else self.x.XDrawRectangle)(
+            self.display, self.pixmap, self.gc, *item.rect)
+        if button:
+            left, top, w, h = item.rect
+            self.draw_text(Text(item.label, item.size, (left + 8, top, w - 16, h)),
+                           self.black if filled else color)
 
     def present(self):
         self.x.XCopyArea(self.display, self.pixmap, self.window, self.gc, 0, 0, self.width, self.height, 0, 0)
 
-    def draw(self, lines, raised=True, buttons=()):
-        lines, buttons = tuple(lines), tuple(buttons)
+    def draw(self, items, raised=True):
+        """Show Text, Box and Button items; an unchanged picture is not composed again."""
         if raised:
             self.x.XMapRaised(self.display, self.window)
-        if (lines, buttons) != (self.lines, self.buttons):
-            self.lines, self.buttons = lines, buttons
+        if items != self.items:
+            self.items = items
             self.x.XSetForeground(self.display, self.gc, self.black)
             self.x.XFillRectangle(self.display, self.pixmap, self.gc, 0, 0, self.width, self.height)
-            self.x.XSetForeground(self.display, self.gc, self.white)
-            area = self.height - (button_rects(self.width, self.height, 1)[0][3] + 48 if buttons else 0)
-            start = (area - 36 * (len(lines) - 1)) // 2
-            for index, line in enumerate(lines):
-                self.text(line, None, start + 36 * index)
-            for (left, top, w, h), label in zip(button_rects(self.width, self.height, len(buttons)), buttons):
-                self.x.XDrawRectangle(self.display, self.pixmap, self.gc, left, top, w, h)
-                text = label.encode('ascii', 'replace')
-                self.text(label, left + max(0, (w - self.x.XTextWidth(self.font, text, len(text))) // 2),
-                          top + h // 2 + 6)
+            for item in items:
+                self.draw_item(item)
             self.present()
         elif raised:
             self.present()
         self.x.XSync(self.display, 0)
 
+    def lines(self, lines, bottom):
+        start = (bottom - 36 * len(lines)) // 2
+        return tuple(Text(line, 20, (0, start + 36 * index, self.width, 36)) for index, line in enumerate(lines))
+
     def draw_countdown(self, seconds):
-        self.draw([f'Shutting down in {seconds} seconds.', 'Press Power again to cancel.',
-                   'Release the held Power button now.'])
+        self.draw(self.lines([f'Shutting down in {seconds} seconds.', 'Press Power again to cancel.',
+                              'Release the held Power button now.'], self.height))
 
     def draw_idle(self, message=None):
         lines = ['Surface RT display', message or network_status()]
         if self.details:
             lines += ['', *self.details]
-        self.draw(lines, raised=False, buttons=self.labels)
+        rects = idle_rects(self.width, self.height) if self.labels else []
+        self.draw((*self.lines(lines, rects[0][1] if rects else self.height),
+                   *(Button(label, None, rect) for label, rect in zip(self.labels, rects))), raised=False)
         self.x.XLowerWindow(self.display, self.window)
         self.x.XSync(self.display, 0)
 
     def button_at(self, x, y):
         """Map a tap (panel fractions) to the index of a drawn idle-screen button."""
-        if not self.buttons:
-            return None
-        return button_at(button_rects(self.width, self.height, len(self.buttons)),
+        return button_at([item.rect for item in self.items if isinstance(item, Button)],
                          x * self.width, y * self.height)
 
     def poll(self):
@@ -798,7 +882,7 @@ class Renderer:
         while self.x.XPending(self.display):
             self.x.XNextEvent(self.display, C.byref(event))
             exposed |= event.type == 12
-        if exposed and self.lines:
+        if exposed:
             self.present()
             self.x.XSync(self.display, 0)
 
@@ -809,8 +893,8 @@ class Renderer:
 
     def close(self):
         if self.display:
-            if self.font:
-                self.x.XFreeFont(self.display, self.font)
+            for font in set(self.fonts.values()):
+                self.x.XFreeFont(self.display, font)
             if self.gc:
                 self.x.XFreeGC(self.display, self.gc)
             if self.pixmap:
@@ -986,7 +1070,7 @@ class TegraVisibility:
 
 
 class Controller:
-    def __init__(self, renderer, display, backlight, leases, visibility, poweroff=None, clock=None):
+    def __init__(self, renderer, display, backlight, leases, visibility, poweroff=None, clock=None, setup=None):
         self.renderer, self.display, self.backlight = renderer, display, backlight
         self.leases, self.visibility = leases, visibility
         self.state = PowerState()
@@ -997,6 +1081,9 @@ class Controller:
         self.update = None
         self.update_until = 0
         self.clock = clock or time.monotonic
+        self.setup = setup or SetupScreens()
+        self.setup.on_close = self.release_setup
+        self.setup_view = None
 
     @staticmethod
     def start_poweroff():
@@ -1006,6 +1093,8 @@ class Controller:
         self.state, effects = transition(self.state, event)
         for effect in effects:
             try:
+                if effect in ('prepare', 'screen'):
+                    self.setup.close()
                 if effect == 'prepare':
                     self.leases.revoke()
                     self.drawn = None
@@ -1050,6 +1139,7 @@ class Controller:
     def follow_update(self, notice, now):
         """Take the screen from the receiver while surface-update has something to say."""
         if notice is not None:
+            self.setup.close()
             if self.leases.allowed:
                 self.leases.revoke()
                 self.display.awake()
@@ -1060,6 +1150,40 @@ class Controller:
             self.leases.allowed = True
             self.display.idle()
         self.update = notice
+
+    def open_setup(self, state, now):
+        """Take the display from the receiver, and keep the panel lit, until setup closes."""
+        if self.update is None:
+            self.setup.open(state, now)
+            self.guard_setup(self.hold_display)
+
+    def hold_display(self):
+        self.leases.revoke()
+        self.display.awake()
+
+    def release_setup(self):
+        self.setup_view = None
+        self.leases.allowed = True
+        self.display.idle()
+
+    def guard_setup(self, step, *args):
+        """Setup may fail, but it must then give the display back."""
+        try:
+            step(*args)
+        except Exception as error:
+            report(f'setup screen: {type(error).__name__}')  # No details: they could hold the password.
+            self.setup.close('Setup closed after an error.')
+
+    def poll_setup(self, now):
+        self.guard_setup(self.setup.poll, now)
+        if self.setup.state is not None:
+            self.guard_setup(self.draw_setup, now)
+
+    def draw_setup(self, now):
+        view = self.setup.view(now)
+        if view is not self.setup_view:
+            self.renderer.draw(view)
+            self.setup_view = view
 
     def acquire_receiver(self):
         self.display.awake()
@@ -1120,9 +1244,16 @@ def handle_taps(taps, renderer, display, controller, leases, panel, now):
             display.awake()
             display.idle()
             continue
+        if controller.setup.state is not None:
+            controller.guard_setup(controller.setup.tap, x, y, now)
+            continue
         index = renderer.button_at(x, y)
-        if index is not None:
-            panel.tap(index, now)
+        if index is None:
+            continue
+        if index < len(SETUP_ACTIONS):
+            controller.open_setup(SETUP_ACTIONS[index][1], now)
+        else:
+            panel.tap(index - len(SETUP_ACTIONS), now)
             redraw = True
     return redraw
 
@@ -1140,7 +1271,7 @@ def main():
         display.idle()
         retry_at = touch_retry_at = 0
         idle_at = update_at = 0
-        had_lease = False
+        had_lease = had_setup = False
         last_picture = None
         while True:
             now = time.monotonic()
@@ -1203,15 +1334,20 @@ def main():
             if isinstance(controller.state.phase, Normal) and now >= update_at:
                 controller.follow_update(update_notice(), now)
                 update_at = now + 0.5
-            if isinstance(controller.state.phase, Normal) and time.monotonic() >= idle_at:
+            controller.poll_setup(time.monotonic())
+            in_setup = controller.setup.state is not None
+            if had_setup and not in_setup:
+                idle_at = 0
+            had_setup = in_setup
+            if isinstance(controller.state.phase, Normal) and not in_setup and time.monotonic() >= idle_at:
                 now = time.monotonic()
                 if controller.update is not None:
                     renderer.details = renderer.labels = ()
                 elif not leases.granted:
                     # The idle screen is hidden while a receiver presents; skip the diagnostics work.
                     renderer.details = (*network_report(now, last_picture),
-                                        *([panel.status] if panel.status else []))
-                    renderer.labels = tuple(panel.labels(now))
+                                        *filter(None, (panel.status, controller.setup.notice)))
+                    renderer.labels = (*(label for label, _ in SETUP_ACTIONS), *panel.labels(now))
                 renderer.draw_idle(controller.update or controller.error_message)
                 idle_at = now + 1
             deadline = next_deadline(controller.state)
