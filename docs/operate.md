@@ -64,6 +64,8 @@ The Surface saves the network after it joined and received an address. If that f
 
 Anyone who can touch the lit idle screen can do this. The saved key is on the boot partition without encryption.
 
+On the developer's Surface, scanning works (December 2026). Joining a network from the screen has not been tried on hardware yet.
+
 ## Connect a new PC without a cable
 
 The Surface must already be in a Wi-Fi network, and the PC must be in the same local network.
@@ -85,6 +87,8 @@ systemctl --user disable --now surface-display.service
 ```
 
 The code proves to each side that it has the key of the other one, so another device in the network cannot take its place. It works once, and five wrong codes close the window. A paired PC has the same rights as the first one, including updates.
+
+On the developer's Surface, a fresh clone of the repository paired over Wi-Fi in 2 seconds, on the same PC (December 2026). Not tested yet: a second computer, and whether the pairing survives a restart of the Surface.
 
 ## Use the display over Wi-Fi
 
