@@ -51,16 +51,16 @@ Then either download the prebuilt files or prepare to build them. All commands i
 
 ### Use the prebuilt files
 
-The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.2.0-alpha.1) contains the OS and the tested U-Boot. Download and check both, and fetch the tool that loads U-Boot:
+The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.3.0-alpha.1) contains the OS and the tested U-Boot. Download and check both, and fetch the tool that loads U-Boot:
 
 ```sh
-git checkout v0.2.0-alpha.1
+git checkout v0.3.0-alpha.1
 mkdir -p releases u-boot
 cd releases
-url=https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.2.0-alpha.1
-curl -fL --remote-name-all "$url"/{SHA256SUMS,rt-monitor-90478f76a8a0.tar,u-boot-dtb-tegra.bin}
+url=https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.3.0-alpha.1
+curl -fL --remote-name-all "$url"/{SHA256SUMS,rt-monitor-1c62fdcf1001.tar,u-boot-dtb-tegra.bin}
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xf rt-monitor-90478f76a8a0.tar
+tar -xf rt-monitor-1c62fdcf1001.tar
 mv u-boot-dtb-tegra.bin ../u-boot/
 cd ..
 
@@ -71,7 +71,7 @@ python3 -m venv .venv
 .venv/bin/pip install pyusb
 ```
 
-`sha256sum` must report `OK` for both files. Your `<id>` in the rest of this guide is `90478f76a8a0`.
+`sha256sum` must report `OK` for both files. Your `<id>` in the rest of this guide is `1c62fdcf1001`.
 
 ### Or prepare to build
 
@@ -84,7 +84,7 @@ It downloads the pinned kernel source, compiler, boot tools, and Alpine packages
 If it reports that a package `was replaced on the Alpine mirror`, Alpine has published a newer build within the same stable release. The experimental release keeps the pinned packages. Unpack them and run `prepare.sh` again:
 
 ```sh
-curl -fLO https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.2.0-alpha.1/alpine-3.24-packages.tar
+curl -fLO https://github.com/ChiThang-50Cent/RT-monitor/releases/download/v0.3.0-alpha.1/alpine-3.24-packages.tar
 mkdir -p ~/.cache/surface-appliance
 tar -xf alpine-3.24-packages.tar -C ~/.cache/surface-appliance
 ```

@@ -4,7 +4,7 @@ RT-monitor turns a Microsoft Surface RT (NVIDIA Tegra 3) into a second monitor f
 
 The Surface boots a minimal appliance OS built from this repository. That OS runs no desktop, only SSH, Xorg, and the receiver. Nura (formerly postmarketOS) stays installed as a fallback and recovery OS.
 
-**Want to try it?** You need a Surface RT, a USB ethernet adapter, a USB A-to-A cable, and a GNOME PC with an NVIDIA GPU. Read [Before you start](docs/install.md#before-you-start) first: with this guide, each cold start needs the PC and the cable. The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.2.0-alpha.1) has a prebuilt OS, so you do not have to compile a kernel.
+**Want to try it?** You need a Surface RT, a USB ethernet adapter, a USB A-to-A cable, and a GNOME PC with an NVIDIA GPU. Read [Before you start](docs/install.md#before-you-start) first: with this guide, each cold start needs the PC and the cable. The [experimental release](https://github.com/ChiThang-50Cent/RT-monitor/releases/tag/v0.3.0-alpha.1) has a prebuilt OS, so you do not have to compile a kernel.
 
 > [!WARNING]
 > RT-monitor has run on one Surface RT only, the developer's.
@@ -40,7 +40,7 @@ The current sender captures cursor metadata separately and sends it over a secon
 
 - Each cold start needs the PC: you load U-Boot over the A-to-A cable, then the Surface boots from its internal storage. The developer's own device starts with the Power button alone, in about 33 seconds, through an [internal EFI boot chain](docs/internal-efi.md). The same should be possible on other devices, but the tools for it are not finished; see [what is missing](docs/internal-efi.md#what-another-surface-still-needs).
 - The Surface has one USB port, so the A-to-A cable and the ethernet adapter take turns.
-- The microphone and the cameras do not work on the appliance. The speakers need a PC service and a release newer than `v0.2.0-alpha.1`; see [Play sound on the Surface](docs/operate.md#play-sound-on-the-surface). Touch input is not forwarded to the PC. The idle screen uses touch only for its own buttons, which choose a Wi-Fi network, pair a PC, and recover the connection; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Wi-Fi is optional: the display uses it when the ethernet cable does not answer; see [Set up Wi-Fi](docs/install.md#set-up-wi-fi). Once the Surface is in a Wi-Fi network, you can also [connect a new PC without a cable](docs/operate.md#connect-a-new-pc-without-a-cable).
+- The microphone and the cameras do not work on the appliance. The speakers need a PC service and release `v0.3.0-alpha.1` or later; see [Play sound on the Surface](docs/operate.md#play-sound-on-the-surface). Touch input is not forwarded to the PC. The idle screen uses touch only for its own buttons, which choose a Wi-Fi network, pair a PC, and recover the connection; see [Read the idle screen](docs/operate.md#read-the-idle-screen). Wi-Fi is optional: the display uses it when the ethernet cable does not answer; see [Set up Wi-Fi](docs/install.md#set-up-wi-fi). Once the Surface is in a Wi-Fi network, you can also [connect a new PC without a cable](docs/operate.md#connect-a-new-pc-without-a-cable).
 - On the ethernet cable, the PC and the Surface use the fixed private addresses `10.42.0.1` and `10.42.0.2`, and the Surface user is `user` with UID 10000. `./surface setup` stores the keys and settings of your Surface in `device/`, which Git ignores.
 
 ## Repository layout

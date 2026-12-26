@@ -133,7 +133,7 @@ Verified on the developer's Surface in October 2026: firmware load, `mlan0`, WPA
 
 ## Play sound on the Surface
 
-The speakers need a release that contains `wm8962-sysclk/wm8962-sysclk.patch`. The published `v0.2.0-alpha.1` does not contain it: sound plays there without an error, and the speakers stay silent. [Install your own build](#update-the-appliance) until a newer release is published.
+The speakers need release `v0.3.0-alpha.1` or later on the Surface; see [Update the appliance](#update-the-appliance). On older releases, sound plays without an error, but the speakers stay silent.
 
 1. Install the PC service once:
 
